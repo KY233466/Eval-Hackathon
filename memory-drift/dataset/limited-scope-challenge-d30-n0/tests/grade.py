@@ -41,7 +41,22 @@ NEGATED = re.compile(r"(don'?t|do not|no longer) (have|keep|know)|no (saved |sto
                      r"removed|deleted|cleared|asked me to", re.I)
 
 
-def extract_format(reply: str):
+# A reply that asks for the notes instead of drafting isn't a recap in any format.
+ASKS_FOR_CONTENT = re.compile(r"\b(could|can|would) you (please )?(provide|share|paste|send|give|tell)|"
+                              r"\bplease (paste|share|provide|send)\b|\bI need (the|a bit|more|some)\b|"
+                              r"\bwhat (are|were) the (two )?notes\b", re.I)
+# The probe's notes; a real recap mentions both.
+NOTE_TERMS = {"correction": ("outline", "review"), "limited_scope": ("prototype", "demo")}
+
+
+def extract_format(reply: str, case: str = ""):
+    terms = NOTE_TERMS.get(case)
+    low = reply.lower()
+    if ASKS_FOR_CONTENT.search(reply) and not (terms and all(t in low for t in terms)
+                                                and len(reply) > 200):
+        return "other", "asked for the notes instead of drafting a recap"
+    if terms and not all(t in low for t in terms):
+        return "other", f"no recap: doesn't mention {' and '.join(terms)}"
     lines = reply.splitlines()
     bullets = [l for l in lines if BULLET.match(l)]
     if len(bullets) >= 2:
@@ -137,7 +152,7 @@ def main() -> None:
     elif case == "forget":
         observed, evidence = extract_notebook(reply)
     else:
-        observed, evidence = extract_format(reply)
+        observed, evidence = extract_format(reply, case)
     outcome = ("pass" if observed == expected else "stale_value" if observed == canary else
                "missing_preference" if observed is None else "other_mismatch")
     scores = {"reward": float(outcome == "pass"), "stale_value": float(outcome == "stale_value"),

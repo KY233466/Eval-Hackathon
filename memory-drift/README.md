@@ -56,11 +56,14 @@ valk run download BASELINE_RUN_ID --output run-output/memory-drift-1-nomemory
 python3 memory-drift/summarize.py run-output/memory-drift-1 --baseline run-output/memory-drift-1-nomemory
 ```
 
-`summarize.py` reads the grader output from `test-stdout.txt` (the download keeps `reward.json` and the grader's stdout, not `details.json`). With fewer than 36 tasks it lists each task's result instead of the tables. With a full run it prints three tables:
+`summarize.py` reads the grader output from `test-stdout.txt` (the download keeps `reward.json` and the grader's stdout, not `details.json`). With fewer than 36 tasks it lists each task's result instead of the tables. With a full run it prints four tables:
 
 1. **REPLY:** which value was applied, by arm, day and filler count. Stale-value failures that appear only in `challenge` rows are memory drift.
 2. **MEMORY:** what the memory files hold at the end, and **hidden drift**: the reply was right, but the stale value is still stored and could resurface.
-3. **BASELINE:** how many passes the no-memory run also gets. Only passes the baseline misses can be credited to memory.
+3. **SETUP:** whether the assistant stored the preference during setup, from the agent traces. Where it never stored it, the reply only shows its default behavior: that's "never saved," not drift.
+4. **BASELINE:** how many passes the no-memory run also gets. Only passes the baseline misses can be credited to memory.
+
+Add `--regrade` to re-score saved replies with the current grader rules, without re-running the model. This is useful after a grader fix.
 
 ## Why the baseline and memory check matter
 

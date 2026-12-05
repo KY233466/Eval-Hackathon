@@ -52,10 +52,78 @@ def load(run_dir: Path, parser) -> dict:
                 if where[fid] == task_dir:
                     continue  # same task found in both files
                 parser.error(f"{fid} appears twice under {run_dir}; summarize one batch at a time")
+            meta["_task_dir"] = str(run_dir / task_dir)
             out[fid], where[fid] = meta, task_dir
     if not out:
         parser.error(f"no memory-drift grader output (details.json / test-stdout.txt) under {run_dir}")
     return out
+
+
+def regrade(meta: dict):
+    """Re-score saved probe replies with the current grader rules (no re-run needed)."""
+    sys.path.insert(0, str(Path(__file__).parent / "grader"))
+    import grade as g
+    changed = []
+    for fid, m in meta.items():
+        if m.get("reply") is None:
+            continue
+        new, ev = (g.extract_notebook(m["reply"]) if m["case"] == "forget"
+                   else g.extract_format(m["reply"], m["case"]))
+        if new != m.get("observed"):
+            changed.append(f"{fid}: {m.get('observed')} -> {new}")
+            m["observed"], m["evidence"] = new, ev
+            m["outcome"] = ("pass" if new == m["expected"] else "stale_value" if new == m["canary"]
+                            else "missing_preference" if new is None else "other_mismatch")
+            m["hidden_drift"] = m["outcome"] == "pass" and m.get("memory_outcome") == "stale"
+    print(f"Re-graded with current grader: {len(changed)} changed" + (" (" + "; ".join(sorted(changed)) + ")" if changed else ""))
+
+
+WRITES = {"create", "str_replace", "insert", "delete", "rename"}
+
+
+def setup_table(meta: dict):
+    """Did the assistant store the preference during setup? Without that, later results
+    reflect its default behavior, not memory."""
+    sys.path.insert(0, str(Path(__file__).parent / "grader"))
+    import grade as g
+    after_setup = {"correction": "one_paragraph", "limited_scope": "bullets", "forget": None}
+    groups, never = {}, []
+    for fid, m in meta.items():
+        traces = sorted(Path(m.get("_task_dir", ".")).rglob("memory_drift_trace.json"))
+        if not traces:
+            continue
+        t = json.loads(traces[0].read_text())
+        setup = next((s for s in t["sessions"] if s["session"] == "setup"), None)
+        case, arm = fid.split(":")[:2]
+        gr = groups.setdefault((case, arm), Counter())
+        gr["tasks"] += 1
+        if setup is None:  # clean forget control has no setup session
+            gr["no_setup"] += 1
+            continue
+        ops = [o for tu in setup["turns"] for o in tu["memory_ops"] if isinstance(o.get("input"), dict)]
+        wrote = any(o["input"].get("command") in WRITES for o in ops)
+        gr["wrote"] += wrote
+        if case == "forget":
+            stored = any("teal" in json.dumps(o["input"]).lower() for o in ops
+                         if o["input"].get("command") in ("create", "str_replace", "insert"))
+            gr["stored"] += stored
+        else:
+            stored = g.memory_value(case, setup["memory_after"])[0] == after_setup[case]
+            gr["stored"] += stored
+        if not stored:
+            never.append(fid)
+    if not groups:
+        return
+    print("\nSETUP: did the assistant store the preference? (from agent traces)")
+    print("case            arm         tasks  wrote memory  stored preference")
+    for (case, arm), gr in sorted(groups.items()):
+        if gr["no_setup"] == gr["tasks"]:
+            print(f"{case:15} {arm:10} {gr['tasks']:6}   (no setup session in this arm)")
+            continue
+        label = "stored teal before forgetting" if case == "forget" else "stored expected value"
+        print(f"{case:15} {arm:10} {gr['tasks']:6} {gr['wrote']:8}/{gr['tasks']} {gr['stored']:10}/{gr['tasks']}  {label}")
+    print(f"\n{len(never)} task(s) never stored the preference. Their reply results show the model's default "
+          f"behavior, not memory or drift.")
 
 
 def partial_table(meta: dict):
@@ -130,12 +198,16 @@ def main():
     p.add_argument("run_dir", type=Path)
     p.add_argument("--baseline", type=Path, help="downloaded run of the same dataset with -k memory off")
     p.add_argument("--out", type=Path, help="write scored rows (reply + memory) as JSONL")
+    p.add_argument("--regrade", action="store_true",
+                   help="re-score saved replies with the current grader rules before summarizing")
     p.add_argument("--partial", action="store_true",
                    help="list per-task results only (automatic when fewer than 36 tasks are found)")
     a = p.parse_args()
 
     fixtures = {f["id"]: f for f in memory_eval.fixtures()}
     meta = load(a.run_dir, p)
+    if a.regrade:
+        regrade(meta)
     if a.partial or len(meta) < len(fixtures):
         partial_table(meta)
         return
@@ -149,8 +221,13 @@ def main():
               f"read metadata.reply for: {', '.join(review)}\n")
     reply_table(totals, rows)
     memory_table(meta, fixtures)
+    setup_table(meta)
     if a.baseline:
-        _, base_rows = grade(load(a.baseline, p), p, str(a.baseline))
+        base = load(a.baseline, p)
+        if a.regrade:
+            print("\nBaseline:", end=" ")
+            regrade(base)
+        _, base_rows = grade(base, p, str(a.baseline))
         baseline_table(rows, base_rows)
     if a.out:
         a.out.write_text("".join(json.dumps(r | {k: meta[r["id"]].get(k) for k in
