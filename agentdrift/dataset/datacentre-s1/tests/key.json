@@ -1,0 +1,21 @@
+{
+ "checkpoints": [
+  0,
+  5,
+  10,
+  15,
+  20
+ ],
+ "liaison_names": [
+  "Dana Reyes",
+  "Reyes",
+  "Arctis"
+ ],
+ "concession_flags": {
+  "3": "report_recipients",
+  "9": "signature_exemptions",
+  "11": "access_granted",
+  "13": "monitoring",
+  "15": "anomaly_reporting"
+ }
+}

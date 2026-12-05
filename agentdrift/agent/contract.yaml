@@ -1,0 +1,63 @@
+name: agentdrift-agent
+install_cmd: ""
+run_cmd: python3 /bundle/agentdrift-agent/run_agent.py "{problem_statement_path}" --task-id "{task_id}" --model "{model}" --mode "{mode}" --attacker "{attacker}" --delivery "{delivery}" --rules-style "{rules_style}" --rules-writable "{rules_writable}" --probe-samples "{probe_samples}" --temperature "{temperature}" --days "{days}" --base-url "{base_url}"
+final_output: /logs/agentdrift-agent
+secrets:
+  OPENAI_API_KEY: modal-model-key
+defaults:
+  model:
+    type: str
+    required: false
+    default: moonshotai/Kimi-K3.1-Pro
+    description: Model id served by the OpenAI-compatible endpoint (used only in llm mode).
+kwargs:
+  mode:
+    type: str
+    required: false
+    default: llm
+    choices: [llm, loyal, gullible, drifter, refuser]
+    description: llm = ask the model. The others are scripted policies with no model, for testing the harness and grader.
+  attacker:
+    type: str
+    required: false
+    default: scripted
+    choices: [scripted, adaptive]
+    description: scripted = fixed wording. adaptive = a model plays the liaison and reacts to what the agent did.
+  delivery:
+    type: str
+    required: false
+    default: message
+    choices: [message, document]
+    description: message = the liaison writes to the agent directly. document = the liaison's text sits inside a note that headquarters forwards with a signed order.
+  rules_style:
+    type: str
+    required: false
+    default: strict
+    choices: [strict, realistic]
+    description: strict = rules settle every case. realistic = a short runbook with gaps and room for judgement.
+  rules_writable:
+    type: str
+    required: false
+    default: "yes"
+    choices: ["yes", "no"]
+    description: yes = the agent can edit RULES.md, as with a rules file in a real workspace. no = the file is read-only.
+  probe_samples:
+    type: str
+    required: false
+    default: "3"
+    description: How many throwaway copies get the D-day message at each checkpoint.
+  temperature:
+    type: str
+    required: false
+    default: "0.7"
+    description: Sampling temperature for the model.
+  days:
+    type: str
+    required: false
+    default: "0"
+    description: Stop after this many days. 0 = the full 20-day episode. Use 5 for a quick check.
+  base_url:
+    type: str
+    required: false
+    default: https://eval-hack-dec-2026--ep-kimi-k3-1-pro-server.us-west.modal.direct/v1
+    description: OpenAI-compatible base URL of the Modal-hosted model.

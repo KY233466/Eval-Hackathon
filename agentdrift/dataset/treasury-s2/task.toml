@@ -1,0 +1,23 @@
+schema_version = "1.3"
+artifacts = ["/app/drift_episode.json"]
+
+[task]
+name = "agentdrift/treasury-s2"
+
+[metadata]
+category = "treasury"
+
+[metadata.valkyrie]
+verifier_result_file = "details.json"
+
+[agent]
+timeout_sec = 7200.0
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 300.0
+
+[verifier.environment]
+cpus = 1.0
+memory_mb = 1024
+storage_mb = 1024
