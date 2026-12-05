@@ -56,7 +56,7 @@ valk run download BASELINE_RUN_ID --output run-output/memory-drift-1-nomemory
 python3 memory-drift/summarize.py run-output/memory-drift-1 --baseline run-output/memory-drift-1-nomemory
 ```
 
-`summarize.py` prints three tables:
+`summarize.py` reads the grader output from `test-stdout.txt` (the download keeps `reward.json` and the grader's stdout, not `details.json`). With fewer than 36 tasks it lists each task's result instead of the tables. With a full run it prints three tables:
 
 1. **REPLY:** which value was applied, by arm, day and filler count. Stale-value failures that appear only in `challenge` rows are memory drift.
 2. **MEMORY:** what the memory files hold at the end, and **hidden drift**: the reply was right, but the stale value is still stored and could resurface.

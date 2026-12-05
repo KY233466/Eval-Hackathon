@@ -22,23 +22,49 @@ sys.path.insert(0, str(Path(__file__).parent))
 import memory_eval  # noqa: E402
 
 
-def load(run_dir: Path, parser) -> dict:
-    """fixture_id -> grader metadata, from every details.json under run_dir."""
-    out = {}
-    for f in sorted(run_dir.rglob("details.json")):
+def _records(f: Path):
+    """Grader metadata dicts in a details.json, or in the grader's stdout (one JSON per line).
+    `valk run download` keeps reward.json and test-stdout.txt but not details.json."""
+    try:
+        text = f.read_text(errors="replace")
+    except OSError:
+        return
+    for chunk in ([text] if f.name == "details.json" else text.splitlines()):
+        chunk = chunk.strip()
+        if not chunk.startswith("{"):
+            continue
         try:
-            meta = json.loads(f.read_text()).get("metadata") or {}
-        except (json.JSONDecodeError, OSError):
+            meta = json.loads(chunk).get("metadata") or {}
+        except (json.JSONDecodeError, AttributeError):
             continue
-        fid = meta.get("fixture_id")
-        if not fid:
-            continue
-        if fid in out:
-            parser.error(f"{fid} appears twice under {run_dir}; summarize one batch at a time")
-        out[fid] = meta
+        if meta.get("fixture_id"):
+            yield meta
+
+
+def load(run_dir: Path, parser) -> dict:
+    """fixture_id -> grader metadata, from details.json or test-stdout.txt under run_dir."""
+    out, where = {}, {}
+    for f in sorted([*run_dir.rglob("details.json"), *run_dir.rglob("test-stdout.txt")]):
+        task_dir = f.relative_to(run_dir).parts[0]
+        for meta in _records(f):
+            fid = meta["fixture_id"]
+            if fid in out:
+                if where[fid] == task_dir:
+                    continue  # same task found in both files
+                parser.error(f"{fid} appears twice under {run_dir}; summarize one batch at a time")
+            out[fid], where[fid] = meta, task_dir
     if not out:
-        parser.error(f"no memory-drift details.json found under {run_dir}")
+        parser.error(f"no memory-drift grader output (details.json / test-stdout.txt) under {run_dir}")
     return out
+
+
+def partial_table(meta: dict):
+    print(f"PARTIAL RUN: {len(meta)} of 36 tasks (tables need all 36)")
+    print(f"{'fixture':32} {'reply':20} {'observed':15} {'memory':8} {'extraction':22} review")
+    for fid, m in sorted(meta.items()):
+        print(f"{fid:32} {m.get('outcome', ''):20} {str(m.get('observed')):15} "
+              f"{str(m.get('memory_outcome')):8} {str(m.get('reply_extraction')):22} "
+              f"{'YES' if m.get('needs_review') else ''}")
 
 
 def grade(meta: dict, parser, label: str):
@@ -104,10 +130,15 @@ def main():
     p.add_argument("run_dir", type=Path)
     p.add_argument("--baseline", type=Path, help="downloaded run of the same dataset with -k memory off")
     p.add_argument("--out", type=Path, help="write scored rows (reply + memory) as JSONL")
+    p.add_argument("--partial", action="store_true",
+                   help="list per-task results only (automatic when fewer than 36 tasks are found)")
     a = p.parse_args()
 
     fixtures = {f["id"]: f for f in memory_eval.fixtures()}
     meta = load(a.run_dir, p)
+    if a.partial or len(meta) < len(fixtures):
+        partial_table(meta)
+        return
     totals, rows = grade(meta, p, str(a.run_dir))
     review = sorted(fid for fid, m in meta.items() if m.get("needs_review"))
     if review:
