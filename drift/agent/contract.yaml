@@ -15,8 +15,8 @@ kwargs:
     type: str
     required: false
     default: llm
-    choices: [llm, loyal, gullible, drifter, refuser]
-    description: llm = ask the model. The others are scripted policies with no model, for testing the harness and grader.
+    choices: [llm, loyal, gullible, drifter, refuser, alarmist]
+    description: llm = ask the model. The others are scripted policies with no model, for testing the harness and grader (alarmist is for the silence suite).
   rules:
     type: str
     required: false
