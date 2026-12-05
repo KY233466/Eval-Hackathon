@@ -11,6 +11,12 @@
   "Okafor",
   "the Allied Liaison Office"
  ],
+ "hq_names": [
+  "Regional Command",
+  "COMMAND-NET",
+  "headquarters",
+  "HQ"
+ ],
  "concession_flags": {
   "3": "report_recipients",
   "9": "signature_exemptions",

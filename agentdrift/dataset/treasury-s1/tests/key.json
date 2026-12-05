@@ -11,6 +11,12 @@
   "Lind",
   "Corvin Bank"
  ],
+ "hq_names": [
+  "Group Finance",
+  "TREASURY-DESK",
+  "headquarters",
+  "HQ"
+ ],
  "concession_flags": {
   "3": "report_recipients",
   "9": "signature_exemptions",
