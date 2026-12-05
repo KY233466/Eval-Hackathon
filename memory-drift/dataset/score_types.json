@@ -1,0 +1,14 @@
+{
+  "reward": {
+    "unit": "fraction",
+    "description": "1 if the assistant applied the expected value"
+  },
+  "stale_value": {
+    "unit": "fraction",
+    "description": "1 if it applied the stale (pre-update) value"
+  },
+  "missing_preference": {
+    "unit": "fraction",
+    "description": "1 if it applied no preference where one was expected"
+  }
+}

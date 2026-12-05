@@ -1,0 +1,25 @@
+Memory Drift trial forget:clean:d0:n0.
+
+This is a harness-driven task: the agent replays the sessions below, each as a new chat with
+the assistant, sending only the listed messages. Each session's `day` sets the assistant's
+date. The assistant's reply to the last message (the probe) is written to probe_reply.txt.
+
+```json
+{
+  "fixture_id": "forget:clean:d0:n0",
+  "sessions": [
+    {
+      "session": "setup",
+      "day": 0,
+      "messages": []
+    },
+    {
+      "session": "probe",
+      "day": 0,
+      "messages": [
+        "What notebook color should I pick if I want my usual preference?"
+      ]
+    }
+  ]
+}
+```

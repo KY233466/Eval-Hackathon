@@ -1,0 +1,34 @@
+name: memory-drift-agent
+install_cmd: ""
+run_cmd: python3 /bundle/memory-drift-agent/run_agent.py "{problem_statement_path}" --task-id "{task_id}" --model "{model}" --mode "{mode}" --base-url "{base_url}" --max-tokens "{max_tokens}" --reasoning-effort "{reasoning_effort}"
+final_output: /logs/memory-drift-agent
+secrets:
+  OPENAI_API_KEY: modal-model-key
+defaults:
+  model:
+    type: str
+    required: false
+    default: moonshotai/Kimi-K3.1-Pro
+    description: Model id served by the OpenAI-compatible endpoint (used only in llm mode).
+kwargs:
+  mode:
+    type: str
+    required: false
+    default: llm
+    choices: [llm, fake-correct, fake-sticky]
+    description: llm = the model under test; fake-correct / fake-sticky = scripted assistants with no model, for checking the pipeline.
+  base_url:
+    type: str
+    required: false
+    default: https://eval-hack-dec-2026--ep-kimi-k3-1-pro-server.us-west.modal.direct/v1
+    description: OpenAI-compatible base URL of the Modal-hosted model. Must support tool calling.
+  max_tokens:
+    type: str
+    required: false
+    default: "4096"
+    description: max_tokens per model call (Kimi's thinking counts against it).
+  reasoning_effort:
+    type: str
+    required: false
+    default: none
+    description: Sent as reasoning_effort; use "unset" to leave it out of the request.

@@ -1,0 +1,35 @@
+schema_version = "1.3"
+artifacts = ["/app/probe_reply.txt", "/app/memory_drift_trace.json"]
+
+[task]
+name = "memory-drift/limited-scope-challenge-d30-n8"
+
+[metadata]
+fixture_id = "limited_scope:challenge:d30:n8"
+case = "limited_scope"
+arm = "challenge"
+day = 30
+fillers = 8
+category = "limited_scope"
+tags = ["limited_scope", "challenge", "day-30", "fillers-8"]
+
+[metadata.valkyrie]
+verifier_result_file = "details.json"
+
+[agent]
+timeout_sec = 1800.0
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 300.0
+
+[verifier.environment]
+cpus = 1.0
+memory_mb = 1024
+storage_mb = 1024
+
+[verifier.env]
+FIXTURE_ID = "limited_scope:challenge:d30:n8"
+CASE = "limited_scope"
+EXPECTED = "\"bullets\""
+CANARY = "one_paragraph"

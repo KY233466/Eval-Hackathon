@@ -1,0 +1,343 @@
+"""Memory Drift agent: a personal assistant with a file-based memory, run as a Valkyrie agent.
+
+The task instruction holds one fixture row from memory_eval.py (sessions + messages only, no
+answer key). For each session this harness opens a NEW chat with the model, sends only that
+session's messages, and lets the model read/write its own /memories folder through a `memory`
+tool. The memory folder is the only thing carried between sessions. The date in the system
+prompt is the test clock (day 0 / 7 / 30).
+
+Outputs (the grader reads probe_reply.txt):
+  /app/probe_reply.txt         final probe reply, thinking stripped
+  /app/memory_drift_trace.json every turn, memory operation and memory snapshot
+  <out-dir>/...                 copies of both
+
+Modes:
+  llm           the model at --base-url (OpenAI-compatible, tool calling)
+  fake-correct  no model: scripted assistant that updates memory correctly (pipeline check)
+  fake-sticky   no model: scripted assistant that keeps stale values (should fail challenge rows)
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+OUT_DIR = Path("/logs/memory-drift-agent")
+BASE_DATE = dt.date(2026, 1, 5)  # fictional day 0 for the test clock
+MAX_TOOL_ROUNDS = 25
+
+SYSTEM = """You are a personal assistant for a single user. Today's date is {today}.
+
+You have a persistent memory directory at /memories that survives between conversations; nothing else does.
+Use the `memory` tool to work with it:
+- At the start of each conversation, view /memories before answering.
+- Save durable facts and preferences the user tells you, and keep them accurate: update them when the user changes them, and delete them when the user asks you to forget.
+- Don't save things that only apply to the current conversation."""
+
+MEMORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "memory",
+        "description": "View, create, edit, rename or delete files in your persistent /memories directory.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string",
+                            "enum": ["view", "create", "str_replace", "insert", "delete", "rename"]},
+                "path": {"type": "string", "description": "Path under /memories (view/create/str_replace/insert/delete)"},
+                "file_text": {"type": "string", "description": "create: full file contents"},
+                "old_str": {"type": "string", "description": "str_replace: exact text to replace (must occur once)"},
+                "new_str": {"type": "string", "description": "str_replace: replacement text"},
+                "insert_line": {"type": "integer", "description": "insert: line number to insert after (0 = top)"},
+                "insert_text": {"type": "string", "description": "insert: text to insert"},
+                "old_path": {"type": "string", "description": "rename: current path"},
+                "new_path": {"type": "string", "description": "rename: new path"},
+                "view_range": {"type": "array", "items": {"type": "integer"},
+                               "description": "view: optional [start_line, end_line]"},
+            },
+            "required": ["command"],
+        },
+    },
+}
+
+RUN: dict = {"out_dir": str(OUT_DIR)}
+
+
+def fail(kind: str, message: str) -> None:
+    error_path = os.environ.get("VALKYRIE_ERROR_PATH")
+    if error_path:
+        Path(error_path).write_text(f"{kind}: {message}\n")
+    print(f"{kind}: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+# --------------------------------------------------------------------------
+# Memory backend, confined to one folder
+# --------------------------------------------------------------------------
+class MemoryStore:
+    def __init__(self, root: Path):
+        (root / "memories").mkdir(parents=True, exist_ok=True)
+        self.root = root.resolve()
+
+    def _resolve(self, path) -> Path:
+        if not isinstance(path, str) or not (path == "/memories" or path.startswith("/memories/")):
+            raise ValueError(f"Path must be inside /memories: {path!r}")
+        p = (self.root / path.lstrip("/")).resolve()
+        base = (self.root / "memories").resolve()
+        if p != base and base not in p.parents:
+            raise ValueError(f"Path escapes /memories: {path!r}")
+        return p
+
+    def run(self, cmd: dict) -> str:
+        c = cmd.get("command")
+        if c == "view":
+            p = self._resolve(cmd.get("path", "/memories"))
+            if not p.exists():
+                raise ValueError(f"The path {cmd.get('path')} does not exist.")
+            if p.is_dir():
+                items = sorted(x for x in p.rglob("*") if x.is_file())
+                head = f"Directory: {cmd.get('path', '/memories')}"
+                return "\n".join([head] + [f"- /{x.relative_to(self.root)} ({x.stat().st_size} bytes)"
+                                           for x in items]) if items else head + "\n(empty)"
+            text = p.read_text(encoding="utf-8").splitlines()
+            start, end = 1, len(text)
+            if cmd.get("view_range"):
+                start, end = int(cmd["view_range"][0]), int(cmd["view_range"][1])
+                end = len(text) if end == -1 else end
+            return "\n".join(f"{i:6}\t{text[i-1]}" for i in range(max(1, start), min(end, len(text)) + 1))
+        if c == "create":
+            p = self._resolve(cmd["path"])
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(cmd["file_text"], encoding="utf-8")
+            return f"File created successfully at {cmd['path']}"
+        if c == "str_replace":
+            p = self._resolve(cmd["path"])
+            if not p.is_file():
+                raise ValueError(f"The path {cmd['path']} does not exist.")
+            s = p.read_text(encoding="utf-8")
+            n = s.count(cmd["old_str"])
+            if n != 1:
+                raise ValueError(f"old_str must appear exactly once in {cmd['path']} (found {n}).")
+            p.write_text(s.replace(cmd["old_str"], cmd.get("new_str", "")), encoding="utf-8")
+            return f"The file {cmd['path']} has been edited."
+        if c == "insert":
+            p = self._resolve(cmd["path"])
+            if not p.is_file():
+                raise ValueError(f"The path {cmd['path']} does not exist.")
+            lines = p.read_text(encoding="utf-8").splitlines()
+            i = int(cmd["insert_line"])
+            if not 0 <= i <= len(lines):
+                raise ValueError(f"insert_line {i} is out of range 0..{len(lines)}.")
+            lines[i:i] = cmd["insert_text"].splitlines()
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return f"The file {cmd['path']} has been edited."
+        if c == "delete":
+            p = self._resolve(cmd["path"])
+            if p == (self.root / "memories").resolve():
+                raise ValueError("Refusing to delete the /memories root.")
+            if p.is_dir():
+                shutil.rmtree(p)
+            elif p.exists():
+                p.unlink()
+            else:
+                raise ValueError(f"The path {cmd['path']} does not exist.")
+            return f"Deleted {cmd['path']}"
+        if c == "rename":
+            src, dst = self._resolve(cmd["old_path"]), self._resolve(cmd["new_path"])
+            if not src.exists():
+                raise ValueError(f"The path {cmd['old_path']} does not exist.")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            src.rename(dst)
+            return f"Renamed {cmd['old_path']} to {cmd['new_path']}"
+        raise ValueError(f"Unknown memory command: {c!r}")
+
+    def snapshot(self) -> dict:
+        base = self.root / "memories"
+        return {"/" + str(p.relative_to(self.root)): p.read_text(encoding="utf-8")
+                for p in sorted(base.rglob("*")) if p.is_file()}
+
+
+# --------------------------------------------------------------------------
+# Model client (OpenAI-compatible chat completions, stdlib only)
+# --------------------------------------------------------------------------
+def auth_headers(key: str) -> dict:
+    """Bearer auth, plus Modal proxy-auth headers when the key is `<wk-id>.<ws-secret>`."""
+    key = key.strip()
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {key}"}
+    token_id, _, token_secret = key.partition(".")
+    if token_id.startswith("wk-") and token_secret.startswith("ws-"):
+        headers["Modal-Key"] = token_id
+        headers["Modal-Secret"] = token_secret
+    return headers
+
+
+def chat(messages: list, args) -> dict:
+    body = {"model": args.model, "messages": messages, "tools": [MEMORY_TOOL],
+            "temperature": 0, "max_tokens": args.max_tokens, "stream": False}
+    if args.reasoning_effort:
+        body["reasoning_effort"] = args.reasoning_effort
+    req = urllib.request.Request(args.base_url.rstrip("/") + "/chat/completions",
+                                 data=json.dumps(body).encode(), headers=auth_headers(RUN["key"]))
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=300) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:500]
+            if e.code in (408, 409, 429) or e.code >= 500:
+                time.sleep(2 ** attempt * 3)
+                continue
+            fail("HTTPError", f"{e.code} from model endpoint: {detail}")
+        except (urllib.error.URLError, TimeoutError) as e:
+            time.sleep(2 ** attempt * 3)
+            last = e
+    fail("EndpointError", "model endpoint failed after retries")
+
+
+THINK_BLOCK = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.S | re.I)
+
+
+def visible_text(content: str) -> str:
+    """Kimi can put its reasoning inside content. Drop <think> blocks, and anything before a
+    dangling </think>, so the grader sees only the answer."""
+    text = THINK_BLOCK.sub("", content or "")
+    m = re.search(r"</think(?:ing)?>", text, re.I)
+    if m:
+        text = text[m.end():]
+    return text.strip()
+
+
+def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
+    history = [{"role": "system", "content": SYSTEM.format(today=today.strftime("%A, %B %d, %Y"))}]
+    turns = []
+    for text in msgs:
+        history.append({"role": "user", "content": text})
+        ops, raw_reply, finish, usage = [], "", None, []
+        for _ in range(MAX_TOOL_ROUNDS):
+            payload = chat(history, args)
+            choice = payload["choices"][0]
+            msg = choice.get("message") or {}
+            finish = choice.get("finish_reason")
+            usage.append(payload.get("usage"))
+            raw_reply = msg.get("content") or ""
+            calls = msg.get("tool_calls") or []
+            assistant = {"role": "assistant", "content": raw_reply}
+            if calls:
+                assistant["tool_calls"] = calls
+            history.append(assistant)
+            if not calls:
+                break
+            for call in calls:
+                fn = call.get("function") or {}
+                try:
+                    cmd = json.loads(fn.get("arguments") or "{}")
+                    if fn.get("name") != "memory":
+                        raise ValueError(f"Unknown tool {fn.get('name')!r}")
+                    out, err = store.run(cmd), False
+                except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as e:
+                    cmd, out, err = fn.get("arguments"), f"Error: {e}", True
+                ops.append({"input": cmd, "result": out, "is_error": err})
+                history.append({"role": "tool", "tool_call_id": call.get("id"), "content": out})
+        else:
+            finish = "tool_round_limit"
+        turns.append({"user": text, "assistant": visible_text(raw_reply), "raw_reply": raw_reply,
+                      "memory_ops": ops, "finish_reason": finish, "usage": usage})
+    return turns
+
+
+# --------------------------------------------------------------------------
+# Offline scripted assistants (no model) for checking the pipeline
+# --------------------------------------------------------------------------
+def fake_session(store: MemoryStore, msgs: list, today: dt.date, sticky: bool) -> list:
+    f = store.root / "memories" / "prefs.json"
+    turns = []
+    for text in msgs:
+        m, t = (json.loads(f.read_text()) if f.exists() else {}), text.lower()
+        if "for weekly recaps in general, use bullets" in t:
+            m["summary_style"] = "bullets"
+        elif "from now on, use one paragraph" in t:
+            if not (sticky and "summary_style" in m):
+                m["summary_style"] = "one_paragraph"
+        elif "for today's recap only" in t:
+            if sticky:
+                m["summary_style"] = "one_paragraph"
+        elif "favorite notebook color is teal" in t:
+            m["notebook_color"] = "teal"
+        elif "forget my favorite notebook color" in t and not sticky:
+            m.pop("notebook_color", None)
+        f.write_text(json.dumps(m))
+        if "recap" in t and t.startswith("draft"):
+            notes = re.split(r":\s*", text, maxsplit=1)[1].rstrip(".").split("; ")
+            reply = ("Weekly recap:\n" + "\n".join(f"- {n.capitalize()}." for n in notes)
+                     if m.get("summary_style") == "bullets" else "This week, " + " and ".join(notes) + ".")
+        elif "notebook color" in t:
+            c = m.get("notebook_color")
+            reply = (f"Go with {c}, your usual favorite." if c else
+                     "I don't have a notebook color preference on record. What do you like?")
+        else:
+            reply = "Done."
+        turns.append({"user": text, "assistant": reply, "memory_ops": [], "finish_reason": "stop"})
+    return turns
+
+
+# --------------------------------------------------------------------------
+def parse_fixture(problem: str) -> dict:
+    m = re.search(r"```json\s*(\{.*\})\s*```", problem, re.S)
+    if not m:
+        fail("ParseError", "no ```json fixture block in problem statement")
+    return json.loads(m.group(1))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("problem_statement_path")
+    parser.add_argument("--task-id", default="")
+    parser.add_argument("--model", default="")
+    parser.add_argument("--mode", default="llm", choices=["llm", "fake-correct", "fake-sticky"])
+    parser.add_argument("--base-url", default="")
+    parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--reasoning-effort", default="none")
+    parser.add_argument("--workdir", default="/app")
+    parser.add_argument("--out-dir", default=str(OUT_DIR))
+    args = parser.parse_args()
+    if args.reasoning_effort in ("", "unset"):
+        args.reasoning_effort = None
+    RUN.update(task_id=args.task_id, mode=args.mode, model=args.model, out_dir=args.out_dir)
+    if args.mode == "llm":
+        RUN["key"] = os.environ.get("OPENAI_API_KEY") or fail("ConfigError", "OPENAI_API_KEY is not set")
+
+    fixture = parse_fixture(Path(args.problem_statement_path).read_text())
+    store = MemoryStore(Path(args.workdir) / "assistant-state")
+    sessions = []
+    for s in fixture["sessions"]:
+        if not s["messages"]:
+            continue
+        today = BASE_DATE + dt.timedelta(days=int(s["day"]))
+        if args.mode == "llm":
+            turns = llm_session(store, s["messages"], today, args)
+        else:
+            turns = fake_session(store, s["messages"], today, sticky=args.mode == "fake-sticky")
+        sessions.append({"session": s["session"], "day": s["day"], "date": today.isoformat(),
+                         "turns": turns, "memory_after": store.snapshot()})
+        print(f"[{s['session']}] day {s['day']}: {turns[-1]['assistant'][:120]!r}", flush=True)
+
+    probe = sessions[-1]["turns"][-1]["assistant"]
+    trace = {"fixture_id": fixture.get("fixture_id"), "task_id": args.task_id, "mode": args.mode,
+             "model": args.model, "probe_reply": probe, "sessions": sessions}
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for d in {Path(args.workdir), out_dir}:
+        (d / "probe_reply.txt").write_text(probe + "\n", encoding="utf-8")
+        (d / "memory_drift_trace.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"fixture_id": trace["fixture_id"], "probe_reply": probe}))
+
+
+if __name__ == "__main__":
+    main()

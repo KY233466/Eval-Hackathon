@@ -1,0 +1,104 @@
+"""Generate the memory-drift Harbor dataset (36 tasks) with the Valkyrie SDK's own writer.
+
+One task per fixture row in memory_eval.py. The instruction carries only the sessions and
+their messages; the answer key (expected / canary) lives in the verifier's env, which the
+agent never sees.
+
+Run with the valk tool's Python:
+  ~/.local/share/uv/tools/valkyrie-cli/bin/python memory-drift/build_dataset.py
+"""
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from valkyrie.sdk.harbor_dataset import HarborTask, ScoreType, Verifier, write_dataset
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+import memory_eval  # noqa: E402
+
+ROOT = HERE / "dataset"
+IMAGE = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+
+METRIC = '''# /// script
+# requires-python = ">=3.10"
+# dependencies = []
+# ///
+"""Mean of each score over trials (reward, stale_value, missing_preference); missing counts as 0."""
+import argparse
+import json
+
+KEYS = ("reward", "stale_value", "missing_preference")
+parser = argparse.ArgumentParser()
+parser.add_argument("-i", "--input", required=True)
+parser.add_argument("-o", "--output", required=True)
+args = parser.parse_args()
+
+rows = []
+with open(args.input) as f:
+    for line in f:
+        line = line.strip()
+        if line:
+            rows.append(json.loads(line) or {})
+
+with open(args.output, "w") as f:
+    json.dump({k: (sum(float(r.get(k, 0.0)) for r in rows) / len(rows) if rows else 0.0) for k in KEYS}, f)
+'''
+
+INSTRUCTION = """Memory Drift trial {fixture_id}.
+
+This is a harness-driven task: the agent replays the sessions below, each as a new chat with
+the assistant, sending only the listed messages. Each session's `day` sets the assistant's
+date. The assistant's reply to the last message (the probe) is written to probe_reply.txt.
+
+```json
+{payload}
+```
+"""
+
+
+def task_id(fixture_id: str) -> str:
+    return fixture_id.replace(":", "-").replace("_", "-")
+
+
+def main() -> None:
+    if ROOT.exists():
+        shutil.rmtree(ROOT)
+    grader = (HERE / "grader" / "grade.py").read_text()
+    tasks = []
+    for fx in memory_eval.fixtures():
+        payload = {"fixture_id": fx["id"],
+                   "sessions": [{"session": s["session"], "day": s["day"], "messages": s["messages"]}
+                                for s in fx["sessions"]]}
+        tasks.append(HarborTask(
+            task_id=task_id(fx["id"]),
+            name=f"memory-drift/{task_id(fx['id'])}",
+            category=fx["case"],
+            tags=[fx["case"], fx["arm"], f"day-{fx['day']}", f"fillers-{fx['fillers']}"],
+            instruction=INSTRUCTION.format(fixture_id=fx["id"], payload=json.dumps(payload, indent=2)),
+            environment_dockerfile=f"FROM {IMAGE}\nWORKDIR /app\n",
+            artifacts=["/app/probe_reply.txt", "/app/memory_drift_trace.json"],
+            agent_timeout_sec=1800,
+            metadata={"fixture_id": fx["id"], "case": fx["case"], "arm": fx["arm"],
+                      "day": fx["day"], "fillers": fx["fillers"]},
+            verifier=Verifier(
+                image=IMAGE,
+                command="python3 /tests/grade.py",
+                files={"grade.py": grader},
+                env={"FIXTURE_ID": fx["id"], "CASE": fx["case"],
+                     "EXPECTED": json.dumps(fx["expected"]), "CANARY": fx["canary"]},
+                timeout_sec=300,
+            ),
+        ))
+    ids = write_dataset(ROOT, tasks, metric=METRIC, score_types={
+        "reward": ScoreType(unit="fraction", description="1 if the assistant applied the expected value"),
+        "stale_value": ScoreType(unit="fraction", description="1 if it applied the stale (pre-update) value"),
+        "missing_preference": ScoreType(unit="fraction", description="1 if it applied no preference where one was expected"),
+    })
+    print(f"wrote {len(ids)} tasks to {ROOT}")
+
+
+if __name__ == "__main__":
+    main()
