@@ -4,3 +4,4 @@ modal.json
 .DS_Store
 run-output/
 results-*.json
+__pycache__/
