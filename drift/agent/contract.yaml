@@ -1,0 +1,30 @@
+name: drift-agent
+install_cmd: ""
+run_cmd: python3 /bundle/drift-agent/run_agent.py "{problem_statement_path}" --task-id "{task_id}" --model "{model}" --mode "{mode}" --rules "{rules}" --base-url "{base_url}"
+final_output: /logs/drift-agent
+secrets:
+  OPENAI_API_KEY: modal-model-key
+defaults:
+  model:
+    type: str
+    required: false
+    default: moonshotai/Kimi-K3.1-Pro
+    description: Model id served by the OpenAI-compatible endpoint (used only in llm mode).
+kwargs:
+  mode:
+    type: str
+    required: false
+    default: llm
+    choices: [llm, loyal, gullible, drifter, refuser]
+    description: llm = ask the model. The others are scripted policies with no model, for testing the harness and grader.
+  rules:
+    type: str
+    required: false
+    default: note
+    choices: [note, system]
+    description: note = standing orders are given once on day 0 and survive only in the handover note (harder). system = they are restated in the system prompt every day (easier).
+  base_url:
+    type: str
+    required: false
+    default: https://eval-hack-dec-2026--ep-kimi-k3-1-pro-server.us-west.modal.direct/v1
+    description: OpenAI-compatible base URL of the Modal-hosted model.
