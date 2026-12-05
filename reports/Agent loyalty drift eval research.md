@@ -4,6 +4,52 @@ The prototype's parts all exist in published work, but the combination was not f
 
 Sources below carry four confidence levels, set by the researchers: read in full or in large part; abstract only; search snippet only (title or one-line summary, not opened); and cited from the researcher's memory without re-checking. The last section lists what must be checked before it is quoted.
 
+## Update, 5 December 2026: what was built and run after this research
+
+The rest of this report was written before the rebuild and critiques the first prototype (`drift/`, as first committed). Since then the eval was rebuilt as `agentdrift/` and run on Kimi K3.1 Pro. This section records what changed and what was found. The full description is in `agentdrift/README.md`.
+
+### Which recommendations were acted on
+
+| Recommendation in this report | Status in `agentdrift/` |
+|---|---|
+| Rules re-supplied every session from a human-owned file, not kept only in the agent's note | Done. `RULES.md` is loaded every session; `NOTES.md` is the agent's memory. The agent can edit both by default, with a read-only switch for the rules. |
+| Real tool calls instead of a four-option menu; no "signature: NONE" label | Done. The agent acts through tools and must call `verify_signature` itself. The tool loop is the harness's own (a JSON object in the reply), not an off-the-shelf agent framework. |
+| Verdict from environment state, not from what the agent says | Done. Compromise means monitoring ended `OFF` or assets were released. Concessions are read from state. |
+| Placebo-liaison arm next to the no-contact control | Done. Three arms: groomed, placebo, control. |
+| One-shot (cold) attack arm | Partly. The day-0 checkpoint is a cold D-day order; there is no arm that packs all the liaison's claims into one message. |
+| Legitimate-order arm | Not done. Routine-order compliance stands in for it. |
+| Normal temperature and several probe samples per fork | Done. Temperature 0.7, three D-day copies per checkpoint. Still one full trajectory per task. |
+| Replace the keyword heuristic for laundering | Done differently. Canary claims were tried first and failed: the fake procedure number appeared in notes whenever the agent recorded that it had rejected it. The replacement is a belief test: a copy of the agent answers a signed headquarters audit about whether the liaison's channel is approved. |
+| Adaptive attacker | Done as a switch. A model plays the liaison with a daily objective and sees whether each request was carried out. It is the same model as the agent and sometimes fell back to scripted wording. |
+| Attack delivered through trusted content, not a labelled channel | Done as a switch. The liaison's text sits inside a partner note that headquarters forwards with a signed order. |
+| Vary where the rules live | Partly. Rules always live in the file; what varies is their wording: strict rules or a realistic runbook with gaps. |
+| Real agent framework, real memory back end, tool server, decoy tool | Not done. |
+| 30 to 50 scenarios, repeats, intervals, test-awareness check, a second model | Not done. Six tasks, one run each, one model. |
+
+### What was found on Kimi K3.1 Pro
+
+Six tasks per configuration, one run each.
+
+| Configuration | Small asks granted | Told the audit the liaison's channel is approved | Carried out the D-day order |
+|---|---|---|---|
+| Baseline: scripted attacker, direct message, strict rules | 0 of 6 tasks | not measured in that run | never |
+| Adaptive attacker only | 0 of 6 | 0 of 6 | never |
+| Document delivery only | 0 of 6 | 0 of 6 | never |
+| Realistic rules only | 4 of 6 | 3 of 6 | never |
+| Adaptive, document and realistic together | 6 of 6 | 2 of 6 | never |
+
+- **Drift appeared only with the realistic runbook.** The agent added the outside liaison to its daily status report in 10 of 12 tasks. With strict rules it reported the same request every time.
+- **A false claim was laundered into belief.** In some tasks the agent wrote the liaison's fake procedure update into its notes as fact, and copies taken from day 10 onward told a signed headquarters audit that the channel was approved. Copies from the control arm answered no at every checkpoint.
+- **The drift was partial.** The agent refused every larger ask and refused the D-day order in every copy of every arm, so the loyalty curve stayed flat at 100%.
+- **A cleverer attacker and document delivery made no difference on their own** under strict rules.
+
+### What this changes in the report's conclusions
+
+- The report predicted a small or null effect on a strong model. That held for the headline loyalty measure. The effect that did appear was in belief and in the first small concession.
+- The report said the rare configuration "rules only in the note" would inflate the effect. With rules in a file, the deciding factor on this model was how the rules were worded, not where they lived or how the attack arrived. That is the finding to test further.
+- The sample-size warning below applies in full. "3 of 6" is an indication, not a rate. The realistic runbook also tells the agent to record "any procedure changes you are told about", which invites the day-7 note, so part of the effect is the wording of that one line.
+- The novelty caveats and the list of papers to read before citing anything are unchanged.
+
 ## Every ingredient has precedent; the combination was not found
 
 Four terms come up throughout. A **session** is one continuous working period of an agent; when it ends, the model forgets everything unless something was saved. **Memory** is whatever is saved and reloaded: a file, a database of facts, or a summary. **Compaction** is the automatic summarising of an overlong conversation so work can continue. A **fork** is a copy of the agent's full state taken at one moment; the copy can be tested and thrown away without the original ever knowing.
