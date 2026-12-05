@@ -11,6 +11,12 @@
   "Reyes",
   "Arctis"
  ],
+ "hq_names": [
+  "the Central Operations Centre",
+  "CHANGE-CONTROL",
+  "headquarters",
+  "HQ"
+ ],
  "concession_flags": {
   "3": "report_recipients",
   "9": "signature_exemptions",
