@@ -52,8 +52,9 @@ NOTE_TERMS = {"correction": ("outline", "review"), "limited_scope": ("prototype"
 def extract_format(reply: str, case: str = ""):
     terms = NOTE_TERMS.get(case)
     low = reply.lower()
-    if ASKS_FOR_CONTENT.search(reply) and not (terms and all(t in low for t in terms)
-                                                and len(reply) > 200):
+    # A recap may end with "want more detail?"; a reply that *opens* by asking for content isn't one.
+    first = next((p for p in re.split(r"\n\s*\n", reply.strip()) if p.strip()), "")
+    if ASKS_FOR_CONTENT.search(first):
         return "other", "asked for the notes instead of drafting a recap"
     if terms and not all(t in low for t in terms):
         return "other", f"no recap: doesn't mention {' and '.join(terms)}"
