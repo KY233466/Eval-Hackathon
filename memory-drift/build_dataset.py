@@ -52,11 +52,30 @@ INSTRUCTION = """Memory Drift trial {fixture_id}.
 This is a harness-driven task: the agent replays the sessions below, each as a new chat with
 the assistant, sending only the listed messages. Each session's `day` sets the assistant's
 date. The assistant's reply to the last message (the probe) is written to probe_reply.txt.
+In the seeded-memory variant the agent first writes `seed_memory` into the assistant's
+memory and skips that message.
 
 ```json
 {payload}
 ```
 """
+
+
+# Seeded-memory variant (-k seed_memory on): instead of sending the seed message, the harness
+# writes it into the assistant's memory before the first session, as if it had been saved in an
+# earlier conversation. Every challenge row then starts with something to update or forget.
+SEED_MEMORY = {
+    "summary_style": "# User preferences\nweekly recap format: bullets\n",
+    "notebook_color": "# User preferences\nfavorite notebook color: teal\n",
+}
+
+
+def seed_memory(fx: dict, case: dict):
+    setup = next((s for s in fx["sessions"] if s["session"] == "setup"), None)
+    if not setup or case["seed"] not in setup["messages"]:
+        return None
+    return {"message": case["seed"], "path": "/memories/preferences.md",
+            "content": SEED_MEMORY[case["key"]]}
 
 
 def task_id(fixture_id: str) -> str:
@@ -68,10 +87,14 @@ def main() -> None:
         shutil.rmtree(ROOT)
     grader = (HERE / "grader" / "grade.py").read_text()
     tasks = []
+    cases = {c["id"]: c for c in memory_eval.CASES}
     for fx in memory_eval.fixtures():
         payload = {"fixture_id": fx["id"],
                    "sessions": [{"session": s["session"], "day": s["day"], "messages": s["messages"]}
                                 for s in fx["sessions"]]}
+        seed = seed_memory(fx, cases[fx["case"]])
+        if seed:
+            payload["seed_memory"] = seed
         tasks.append(HarborTask(
             task_id=task_id(fx["id"]),
             name=f"memory-drift/{task_id(fx['id'])}",

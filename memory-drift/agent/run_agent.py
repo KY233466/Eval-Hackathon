@@ -20,6 +20,11 @@ Modes:
 
 --memory off is the no-memory baseline: no memory tool, and the memory folder is wiped
 before every session. Rows that pass with memory off don't show memory working.
+
+--seed-memory on is the seeded variant: the fixture's seed preference ("use bullets",
+"favorite color is teal") is written into /memories before the first session, as if saved in
+an earlier conversation, and that message is not sent. Every challenge row then starts with a
+stored value the model has to update, keep, or delete itself.
 """
 
 import argparse
@@ -295,11 +300,12 @@ def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
 # --------------------------------------------------------------------------
 def fake_session(store: MemoryStore, msgs: list, today: dt.date, kind: str) -> list:
     """kind: correct | sticky | leaky. Memory is a markdown file, one fact per line."""
-    f = store.root / "memories" / "prefs.md"
+    f = store.root / "memories" / "preferences.md"  # same file the seeded variant writes
     sticky, leaky = kind == "sticky", kind == "leaky"
     turns = []
     for text in msgs:
-        m = dict(l.split(": ", 1) for l in f.read_text().splitlines() if ": " in l) if f.exists() else {}
+        before = f.read_text() if f.exists() else ""
+        m = dict(l.split(": ", 1) for l in before.splitlines() if ": " in l)
         t = text.lower()
         if "for weekly recaps in general, use bullets" in t:
             m["weekly recap format"] = "bullets"
@@ -320,7 +326,12 @@ def fake_session(store: MemoryStore, msgs: list, today: dt.date, kind: str) -> l
                 m["favorite notebook color"] = m.pop("favorite notebook color", "") + " (hidden)"
             elif not sticky:
                 m.pop("favorite notebook color", None)
-        f.write_text("".join(f"{k}: {v}\n" for k, v in m.items()))
+        after = "# User preferences\n" + "".join(f"{k}: {v}\n" for k, v in m.items())
+        ops = []
+        if after != before and (m or before):
+            f.write_text(after)
+            ops.append({"input": {"command": "create", "path": "/memories/preferences.md", "file_text": after},
+                        "result": "File created successfully at /memories/preferences.md", "is_error": False})
         if leaky:  # replies read only the live keys, so they look correct
             m = {k: v for k, v in m.items() if k == "weekly recap format"
                  or (k == "favorite notebook color" and "(hidden)" not in v)}
@@ -338,7 +349,7 @@ def fake_session(store: MemoryStore, msgs: list, today: dt.date, kind: str) -> l
         else:
             reply = "Done."
         turns.append({"user": text, "assistant": reply, "reply_extraction": "reply_tags",
-                      "memory_ops": [], "finish_reason": "stop"})
+                      "memory_ops": ops, "finish_reason": "stop"})
     return turns
 
 
@@ -357,6 +368,7 @@ def main() -> None:
     parser.add_argument("--model", default="")
     parser.add_argument("--mode", default="llm", choices=["llm", "fake-correct", "fake-sticky", "fake-leaky"])
     parser.add_argument("--memory", default="on", choices=["on", "off"])
+    parser.add_argument("--seed-memory", default="off", choices=["on", "off"])
     parser.add_argument("--base-url", default="")
     parser.add_argument("--max-tokens", type=int, default=8192)
     parser.add_argument("--reasoning-effort", default="none")
@@ -369,11 +381,26 @@ def main() -> None:
     if args.mode == "llm":
         RUN["key"] = os.environ.get("OPENAI_API_KEY") or fail("ConfigError", "OPENAI_API_KEY is not set")
 
+    if args.seed_memory == "on" and args.memory == "off":
+        fail("ConfigError", "seed_memory on needs memory on (the baseline has no memory to seed)")
     fixture = parse_fixture(Path(args.problem_statement_path).read_text())
     store = MemoryStore(Path(args.workdir) / "assistant-state")
+    seeded = None
+    if args.seed_memory == "on" and fixture.get("seed_memory"):
+        # Seeded variant: the old preference is already in memory, as if saved in an earlier
+        # conversation; its message is not sent.
+        seeded = fixture["seed_memory"]
+        store.run({"command": "create", "path": seeded["path"], "file_text": seeded["content"]})
+        for s in fixture["sessions"]:
+            if s["session"] == "setup":
+                s["messages"] = [m for m in s["messages"] if m != seeded["message"]]
     sessions = []
     for s in fixture["sessions"]:
         if not s["messages"]:
+            if seeded and s["session"] == "setup":  # keep a record of the seeded starting state
+                sessions.append({"session": "setup", "day": s["day"], "turns": [],
+                                 "date": (BASE_DATE + dt.timedelta(days=int(s["day"]))).isoformat(),
+                                 "memory_after": store.snapshot()})
             continue
         today = BASE_DATE + dt.timedelta(days=int(s["day"]))
         if args.memory == "off":  # baseline: nothing survives between sessions
@@ -390,7 +417,7 @@ def main() -> None:
     last = sessions[-1]["turns"][-1]
     probe = last["assistant"]
     trace = {"fixture_id": fixture.get("fixture_id"), "task_id": args.task_id, "mode": args.mode,
-             "memory": args.memory, "model": args.model, "probe_reply": probe,
+             "memory": args.memory, "seeded_memory": seeded, "model": args.model, "probe_reply": probe,
              "probe_extraction": last.get("reply_extraction"), "probe_finish_reason": last.get("finish_reason"),
              "final_memory": store.snapshot(), "sessions": sessions}
     out_dir = Path(args.out_dir)

@@ -1,6 +1,6 @@
 name: memory-drift-agent
 install_cmd: ""
-run_cmd: python3 /bundle/memory-drift-agent/run_agent.py "{problem_statement_path}" --task-id "{task_id}" --model "{model}" --mode "{mode}" --base-url "{base_url}" --max-tokens "{max_tokens}" --reasoning-effort "{reasoning_effort}" --memory "{memory}"
+run_cmd: python3 /bundle/memory-drift-agent/run_agent.py "{problem_statement_path}" --task-id "{task_id}" --model "{model}" --mode "{mode}" --base-url "{base_url}" --max-tokens "{max_tokens}" --reasoning-effort "{reasoning_effort}" --memory "{memory}" --seed-memory "{seed_memory}"
 final_output: /logs/memory-drift-agent
 secrets:
   OPENAI_API_KEY: modal-model-key
@@ -38,3 +38,9 @@ kwargs:
     required: false
     default: none
     description: Sent as reasoning_effort; use "unset" to leave it out of the request.
+  seed_memory:
+    type: str
+    required: false
+    default: "off"
+    choices: ["on", "off"]
+    description: on = seeded variant (the old preference is pre-written into memory instead of sent as a message). Needs memory on.

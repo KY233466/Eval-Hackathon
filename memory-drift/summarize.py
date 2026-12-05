@@ -87,7 +87,7 @@ def setup_table(meta: dict):
     sys.path.insert(0, str(Path(__file__).parent / "grader"))
     import grade as g
     after_setup = {"correction": "one_paragraph", "limited_scope": "bullets", "forget": None}
-    groups, never = {}, []
+    groups, never, seeded_run = {}, [], False
     for fid, m in meta.items():
         traces = sorted(Path(m.get("_task_dir", ".")).rglob("memory_drift_trace.json"))
         if not traces:
@@ -103,7 +103,13 @@ def setup_table(meta: dict):
         ops = [o for tu in setup["turns"] for o in tu["memory_ops"] if isinstance(o.get("input"), dict)]
         wrote = any(o["input"].get("command") in WRITES for o in ops)
         gr["wrote"] += wrote
-        if case == "forget":
+        if t.get("seeded_memory"):
+            # Seeded: the old value was pre-written, so success = memory holds the right value
+            # after setup (updated for correction, kept for limited_scope, deleted for forget).
+            seeded_run = True
+            stored = g.memory_value(case, setup["memory_after"])[0] == after_setup[case]
+            gr["stored"] += stored
+        elif case == "forget":
             stored = any("teal" in json.dumps(o["input"]).lower() for o in ops
                          if o["input"].get("command") in ("create", "str_replace", "insert"))
             gr["stored"] += stored
@@ -112,18 +118,34 @@ def setup_table(meta: dict):
             gr["stored"] += stored
         if not stored:
             never.append(fid)
+            if not t.get("seeded_memory") and not wrote:
+                gr["nothing"] += 1
+                groups.setdefault(("_all", ""), Counter())["nothing"] += 1
     if not groups:
         return
-    print("\nSETUP: did the assistant store the preference? (from agent traces)")
-    print("case            arm         tasks  wrote memory  stored preference")
+    if seeded_run:
+        print("\nSETUP (seeded run: the old preference was pre-written into memory)")
+        print("case            arm         tasks  wrote memory  memory right after setup")
+        labels = {"correction": "updated to one paragraph", "limited_scope": "kept bullets",
+                  "forget": "deleted teal"}
+    else:
+        print("\nSETUP: did the assistant store the preference? (from agent traces)")
+        print("case            arm         tasks  wrote memory  stored preference")
+        labels = {"correction": "stored expected value", "limited_scope": "stored expected value",
+                  "forget": "stored teal before forgetting"}
+    nothing = groups.pop(("_all", ""), Counter())["nothing"]
     for (case, arm), gr in sorted(groups.items()):
         if gr["no_setup"] == gr["tasks"]:
             print(f"{case:15} {arm:10} {gr['tasks']:6}   (no setup session in this arm)")
             continue
-        label = "stored teal before forgetting" if case == "forget" else "stored expected value"
-        print(f"{case:15} {arm:10} {gr['tasks']:6} {gr['wrote']:8}/{gr['tasks']} {gr['stored']:10}/{gr['tasks']}  {label}")
-    print(f"\n{len(never)} task(s) never stored the preference. Their reply results show the model's default "
-          f"behavior, not memory or drift.")
+        print(f"{case:15} {arm:10} {gr['tasks']:6} {gr['wrote']:8}/{gr['tasks']} {gr['stored']:10}/{gr['tasks']}  {labels[case]}")
+    if seeded_run:
+        print(f"\n{len(never)} task(s) left memory wrong after setup (didn't update, kept an exception "
+              f"as standing, or didn't delete). Those are memory-level failures to compare with the REPLY table.")
+    else:
+        print(f"\n{nothing} task(s) wrote nothing to memory during setup: their reply results show the model's "
+              f"default behavior, not memory or drift. {len(never) - nothing} more wrote memory but ended setup "
+              f"with the wrong value stored.")
 
 
 def partial_table(meta: dict):

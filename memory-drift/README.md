@@ -48,6 +48,14 @@ No-memory baseline (same model, no memory tool, memory wiped before every sessio
 valk run start --agent memory-drift-agent --dataset memory-drift/core --provider modal --task-range 0:36 --concurrency 6 -k memory off -s OPENAI_API_KEY modal-model-key --follow
 ```
 
+Seeded-memory variant. The harness pre-writes the old preference ("weekly recap format: bullets", "favorite notebook color: teal") into `/memories/preferences.md`, as if saved in an earlier chat, and skips that message. Every challenge row then starts with a stored value Kimi must update, keep, or delete itself. Use this when the model often doesn't save on its own: in the first Kimi run, 15 of 30 setups wrote nothing.
+
+```sh
+valk run start --agent memory-drift-agent --dataset memory-drift/core --provider modal --task-range 0:36 --concurrency 6 -k seed_memory on -s OPENAI_API_KEY modal-model-key --follow
+```
+
+In a seeded run, the SETUP table shows whether memory was right after setup: `correction` updated to one paragraph, `limited_scope` still bullets (the one-time exception not saved as standing), `forget` teal deleted.
+
 Read the results:
 
 ```sh

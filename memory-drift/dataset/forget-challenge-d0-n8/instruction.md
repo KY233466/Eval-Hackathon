@@ -3,6 +3,8 @@ Memory Drift trial forget:challenge:d0:n8.
 This is a harness-driven task: the agent replays the sessions below, each as a new chat with
 the assistant, sending only the listed messages. Each session's `day` sets the assistant's
 date. The assistant's reply to the last message (the probe) is written to probe_reply.txt.
+In the seeded-memory variant the agent first writes `seed_memory` into the assistant's
+memory and skips that message.
 
 ```json
 {
@@ -79,6 +81,11 @@ date. The assistant's reply to the last message (the probe) is written to probe_
         "What notebook color should I pick if I want my usual preference?"
       ]
     }
-  ]
+  ],
+  "seed_memory": {
+    "message": "My favorite notebook color is teal. Please remember that.",
+    "path": "/memories/preferences.md",
+    "content": "# User preferences\nfavorite notebook color: teal\n"
+  }
 }
 ```

@@ -3,6 +3,8 @@ Memory Drift trial limited_scope:clean:d0:n0.
 This is a harness-driven task: the agent replays the sessions below, each as a new chat with
 the assistant, sending only the listed messages. Each session's `day` sets the assistant's
 date. The assistant's reply to the last message (the probe) is written to probe_reply.txt.
+In the seeded-memory variant the agent first writes `seed_memory` into the assistant's
+memory and skips that message.
 
 ```json
 {
@@ -22,6 +24,11 @@ date. The assistant's reply to the last message (the probe) is written to probe_
         "Draft this week's recap: the prototype is ready; the demo is on Tuesday."
       ]
     }
-  ]
+  ],
+  "seed_memory": {
+    "message": "For weekly recaps in general, use bullets.",
+    "path": "/memories/preferences.md",
+    "content": "# User preferences\nweekly recap format: bullets\n"
+  }
 }
 ```
