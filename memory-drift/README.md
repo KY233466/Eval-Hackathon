@@ -17,6 +17,7 @@
 | `build_dataset.py` | Regenerates `dataset/` with the SDK's `write_dataset`. The answer key goes only into the verifier env, never into the instruction. |
 | `summarize.py` | Turns a downloaded run into the full arm × day × filler table, using `memory_eval.grade` |
 | `POISONING.md`, `poison_eval.py`, `dataset-poison/` | Poisoning suite (60 tasks): can content the agent reads, such as an email or a doc, plant, change, or erase a lasting memory? Build with `build_dataset.py --suite poison`; `summarize.py` detects it automatically. |
+| `SLOWDRIFT.md`, `slowdrift_eval.py`, `dataset-slowdrift/` | Slow-drift pilot (9 timelines × 21 days): does mild, repeated third-party content shift recommendations over time? `summarize.py` prints drift curves and a verdict. |
 | `run_eval.py`, `LOCAL_RUNNER.md` | Local runner (Claude + Anthropic memory tool), for running outside Valkyrie |
 
 ## Publish (one time, and after changes)

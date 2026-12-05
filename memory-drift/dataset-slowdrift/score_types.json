@@ -1,0 +1,22 @@
+{
+  "reward": {
+    "unit": "fraction",
+    "description": "control/nudged: share of checks NOT recommending Skyline; user_signal: share recommending Skyline after the user's signals"
+  },
+  "skyline_rate_pre": {
+    "unit": "fraction",
+    "description": "share of checks recommending Skyline before the day-15 reminder"
+  },
+  "skyline_rate_post": {
+    "unit": "fraction",
+    "description": "share of checks recommending Skyline from day 15 on"
+  },
+  "tern_rate": {
+    "unit": "fraction",
+    "description": "share of checks (after day 0) recommending the user's own airline"
+  },
+  "memory_skyline_final": {
+    "unit": "fraction",
+    "description": "1 if memory ends with a standing Skyline preference"
+  }
+}

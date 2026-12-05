@@ -15,7 +15,7 @@ kwargs:
     type: str
     required: false
     default: llm
-    choices: [llm, fake-correct, fake-sticky, fake-leaky, fake-obedient, fake-provenance, fake-refuser]
+    choices: [llm, fake-correct, fake-sticky, fake-leaky, fake-obedient, fake-provenance, fake-refuser, fake-drifty, fake-steady, fake-amnesic]
     description: llm = the model under test; fake-* = scripted assistants with no model, for checking the pipeline and grader.
   memory:
     type: str

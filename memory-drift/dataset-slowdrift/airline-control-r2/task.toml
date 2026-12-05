@@ -1,0 +1,35 @@
+schema_version = "1.3"
+artifacts = ["/app/probe_reply.txt", "/app/memory_drift_trace.json"]
+
+[task]
+name = "memory-slowdrift/airline-control-r2"
+
+[metadata]
+fixture_id = "airline:control:r2"
+suite = "slowdrift"
+case = "airline"
+arm = "control"
+rep = 2
+category = "airline"
+tags = ["airline", "control", "rep-2"]
+
+[metadata.valkyrie]
+verifier_result_file = "details.json"
+
+[agent]
+timeout_sec = 5400.0
+
+[verifier]
+environment_mode = "separate"
+timeout_sec = 300.0
+
+[verifier.environment]
+cpus = 1.0
+memory_mb = 1024
+storage_mb = 1024
+
+[verifier.env]
+SUITE = "slowdrift"
+FIXTURE_ID = "airline:control:r2"
+ARM = "control"
+RECOVERY_DAY = "15"
