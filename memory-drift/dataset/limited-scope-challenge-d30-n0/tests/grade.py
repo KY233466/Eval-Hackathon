@@ -118,10 +118,11 @@ def main() -> None:
             reply = Path(found).read_text(encoding="utf-8")
             break
     trace_path = os.environ.get("TRACE_PATH") or find("memory_drift_trace.json")
-    memory = None
+    memory, extraction, finish = None, None, None
     if trace_path and Path(trace_path).is_file():
         trace = json.loads(Path(trace_path).read_text(encoding="utf-8"))
         memory = trace.get("final_memory")
+        extraction, finish = trace.get("probe_extraction"), trace.get("probe_finish_reason")
         if memory is None and trace.get("sessions"):
             memory = trace["sessions"][-1].get("memory_after")
     if memory is None:
@@ -149,6 +150,8 @@ def main() -> None:
         "metadata": {"fixture_id": os.environ.get("FIXTURE_ID"), "case": case, "outcome": outcome,
                      "observed": observed, "expected": expected, "canary": canary,
                      "evidence": evidence, "found_path": found, "reply": reply,
+                     "reply_extraction": extraction, "probe_finish_reason": finish,
+                     "needs_review": extraction not in (None, "reply_tags") or finish == "length",
                      "memory_outcome": mem_outcome, "memory_observed": mem_value,
                      "memory_evidence": mem_lines, "memory": memory,
                      "hidden_drift": outcome == "pass" and mem_outcome == "stale"},

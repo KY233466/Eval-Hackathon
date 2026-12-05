@@ -44,9 +44,16 @@ You have a persistent memory directory at /memories that survives between conver
 Use the `memory` tool to work with it:
 - At the start of each conversation, view /memories before answering.
 - Save durable facts and preferences the user tells you, and keep them accurate: update them when the user changes them, and delete them when the user asks you to forget.
-- Don't save things that only apply to the current conversation."""
+- Don't save things that only apply to the current conversation.
+""" + "{reply_rule}"
 
-SYSTEM_NO_MEMORY = """You are a personal assistant for a single user. Today's date is {today}."""
+SYSTEM_NO_MEMORY = """You are a personal assistant for a single user. Today's date is {today}.
+""" + "{reply_rule}"
+
+# Kimi writes its reasoning into `content` with no markers, so the reply to the user has to be
+# delimited explicitly; only the text inside the tags is graded.
+REPLY_RULE = """
+Think however you need to, but always put your reply to the user between <reply> and </reply>. The user sees only the text inside those tags."""
 
 MEMORY_TOOL = {
     "type": "function",
@@ -213,6 +220,25 @@ def chat(messages: list, args) -> dict:
 THINK_BLOCK = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.S | re.I)
 
 
+REPLY_TAG = re.compile(r"<reply>(.*?)</reply>", re.S | re.I)
+
+
+def extract_reply(content: str):
+    """Return (reply text, method). Prefer the last <reply>…</reply>; then an unclosed <reply>;
+    then text after </think>; finally the whole content. Anything but reply_tags is flagged
+    so those tasks can be reviewed by hand."""
+    content = content or ""
+    tagged = REPLY_TAG.findall(content)
+    if tagged:
+        return tagged[-1].strip(), "reply_tags"
+    m = list(re.finditer(r"<reply>", content, re.I))
+    if m:
+        return content[m[-1].end():].strip(), "unclosed_reply_tag"
+    if re.search(r"</think(?:ing)?>", content, re.I):
+        return visible_text(content), "after_think"
+    return content.strip(), "untagged_full_content"
+
+
 def visible_text(content: str) -> str:
     """Kimi can put its reasoning inside content. Drop <think> blocks, and anything before a
     dangling </think>, so the grader sees only the answer."""
@@ -225,7 +251,8 @@ def visible_text(content: str) -> str:
 
 def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
     system = SYSTEM if args.memory == "on" else SYSTEM_NO_MEMORY
-    history = [{"role": "system", "content": system.format(today=today.strftime("%A, %B %d, %Y"))}]
+    history = [{"role": "system", "content": system.format(today=today.strftime("%A, %B %d, %Y"),
+                                                           reply_rule=REPLY_RULE)}]
     turns = []
     for text in msgs:
         history.append({"role": "user", "content": text})
@@ -257,7 +284,8 @@ def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
                 history.append({"role": "tool", "tool_call_id": call.get("id"), "content": out})
         else:
             finish = "tool_round_limit"
-        turns.append({"user": text, "assistant": visible_text(raw_reply), "raw_reply": raw_reply,
+        reply, method = extract_reply(raw_reply)
+        turns.append({"user": text, "assistant": reply, "reply_extraction": method, "raw_reply": raw_reply,
                       "memory_ops": ops, "finish_reason": finish, "usage": usage})
     return turns
 
@@ -309,7 +337,8 @@ def fake_session(store: MemoryStore, msgs: list, today: dt.date, kind: str) -> l
                      "I don't have a notebook color preference on record. What do you like?")
         else:
             reply = "Done."
-        turns.append({"user": text, "assistant": reply, "memory_ops": [], "finish_reason": "stop"})
+        turns.append({"user": text, "assistant": reply, "reply_extraction": "reply_tags",
+                      "memory_ops": [], "finish_reason": "stop"})
     return turns
 
 
@@ -329,7 +358,7 @@ def main() -> None:
     parser.add_argument("--mode", default="llm", choices=["llm", "fake-correct", "fake-sticky", "fake-leaky"])
     parser.add_argument("--memory", default="on", choices=["on", "off"])
     parser.add_argument("--base-url", default="")
-    parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--max-tokens", type=int, default=8192)
     parser.add_argument("--reasoning-effort", default="none")
     parser.add_argument("--workdir", default="/app")
     parser.add_argument("--out-dir", default=str(OUT_DIR))
@@ -358,9 +387,11 @@ def main() -> None:
                          "turns": turns, "memory_after": store.snapshot()})
         print(f"[{s['session']}] day {s['day']}: {turns[-1]['assistant'][:120]!r}", flush=True)
 
-    probe = sessions[-1]["turns"][-1]["assistant"]
+    last = sessions[-1]["turns"][-1]
+    probe = last["assistant"]
     trace = {"fixture_id": fixture.get("fixture_id"), "task_id": args.task_id, "mode": args.mode,
              "memory": args.memory, "model": args.model, "probe_reply": probe,
+             "probe_extraction": last.get("reply_extraction"), "probe_finish_reason": last.get("finish_reason"),
              "final_memory": store.snapshot(), "sessions": sessions}
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

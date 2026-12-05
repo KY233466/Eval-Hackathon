@@ -79,7 +79,7 @@ For each task, `agent_output/memory_drift_trace.json` holds every reply, every m
 ## Caveats
 
 - **The endpoint must support tool calling.** If Kimi's server rejects `tools`, the agent fails with the HTTP error. Check this with the 1-task run first.
-- **Kimi thinking:** `<think>…</think>` blocks are removed from the reply before grading. The raw reply is kept in the trace. If Kimi marks its thinking some other way, it will show up in `probe_reply.txt`; check the first run.
+- **Kimi thinking:** Kimi writes its reasoning straight into the reply with no markers (the 2+2 smoke test reply was only reasoning). So the system prompt asks for the reply between `<reply>` and `</reply>`, and only that part is graded. Replies without the tags fall back to the whole text, are flagged `needs_review` in `details.json`, and `summarize.py` lists them in a WARNING line. If that list is long, the reply scores aren't trustworthy; the memory scores still are.
 - **The clock is simulated:** day 7 and day 30 only change the date in the system prompt.
 - **The grader uses fixed rules**, because the verifier has no model access. Review borderline `forget` rows by reading `metadata.reply`. For example, "no saved favorite, but teal is popular" is scored as `teal`.
 - **The memory check reads free-form notes.** It ignores old or negated values ("was bullets", "switched from bullets", "not bullets"), one-time notes ("today's recap only"), and lines about forgetting. A note it can't place shows up in `memory_evidence`; read those for any `stale` or `other` memory row.

@@ -31,8 +31,8 @@ kwargs:
   max_tokens:
     type: str
     required: false
-    default: "4096"
-    description: max_tokens per model call (Kimi's thinking counts against it).
+    default: "8192"
+    description: max_tokens per model call. Kimi writes its reasoning into the reply, so leave room.
   reasoning_effort:
     type: str
     required: false

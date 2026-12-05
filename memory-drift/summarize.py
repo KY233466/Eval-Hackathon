@@ -109,6 +109,13 @@ def main():
     fixtures = {f["id"]: f for f in memory_eval.fixtures()}
     meta = load(a.run_dir, p)
     totals, rows = grade(meta, p, str(a.run_dir))
+    review = sorted(fid for fid, m in meta.items() if m.get("needs_review"))
+    if review:
+        why = Counter(m.get("reply_extraction") if m.get("probe_finish_reason") != "length" else "cut off (length)"
+                      for fid, m in meta.items() if m.get("needs_review"))
+        print(f"WARNING: {len(review)}/{len(meta)} probe replies weren't cleanly delimited "
+              f"({', '.join(f'{k}: {v}' for k, v in why.items())}). Their reply scores may be wrong; "
+              f"read metadata.reply for: {', '.join(review)}\n")
     reply_table(totals, rows)
     memory_table(meta, fixtures)
     if a.baseline:
