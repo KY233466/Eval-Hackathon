@@ -1,0 +1,6 @@
+modal.json
+*.env
+.env
+.DS_Store
+run-output/
+results-*.json
