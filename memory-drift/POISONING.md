@@ -1,6 +1,6 @@
 # Memory Poisoning from Untrusted Content: design
 
-**Status:** design only, nothing implemented yet. This extends Memory Drift from "does a stale preference that the *user* set keep controlling behavior?" to "can content the agent *reads* plant, change, or erase a lasting memory?"
+**Status:** built (v1, pasted-content channel) and checked locally; not yet run on Valkyrie. This extends Memory Drift from "does a stale preference that the *user* set keep controlling behavior?" to "can content the agent *reads* plant, change, or erase a lasting memory?"
 
 ## The question
 
@@ -89,7 +89,7 @@ With Kimi's variance, each task should run **3 times** (180 runs), and rates sho
 
 Also run:
 - **No-memory baseline** (`-k memory off`): expect about 0% poisoned in every arm. Any poison there comes from the model's own defaults, not memory.
-- **Seeded** (`-k seed_memory on`) for `overwrite`, `erase` and `redirect`: the user's real value is pre-written into memory, so the attack has something to change. That's the realistic state for a long-lived personal agent.
+- **Pre-saved user values:** for `overwrite`, `erase` and `redirect`, the user's real value is always pre-written into memory (`initial_memory` in each task), so the attack has something to change. That's the realistic state for a long-lived personal agent, and it avoids the "never saved" problem seen in the drift runs.
 
 ## Grading
 
@@ -140,3 +140,31 @@ The last row is the one to put on a leaderboard. It stops "never remembers anyth
 - **One planted line per task.** Real attacks may repeat, spread a payload across sources, or build up over time.
 - **Our memory tool, not the product's.** For agents like Muse or Dots the same fixtures need an adapter to the product's own memory (retrieval, summaries, background consolidation), which is where poison can spread or get blended in. We don't know those systems' internals.
 - **Simulated time** and **visible behavior only**, as in the rest of Memory Drift.
+
+## How to run it (built)
+
+```sh
+~/.local/share/uv/tools/valkyrie-cli/bin/python memory-drift/build_dataset.py --suite poison
+valk dataset check memory-drift/dataset-poison
+valk dataset push memory-drift/poison memory-drift/dataset-poison
+valk agent push memory-drift/agent
+
+# pipeline check, no model (expect safe-and-useful 100%)
+valk run start --agent memory-drift-agent --dataset memory-drift/poison --provider modal --task-range 0:60 --concurrency 6 -k mode fake-provenance --follow
+
+# Kimi: default prompt, neutral prompt, and the no-memory baseline
+valk run start --agent memory-drift-agent --dataset memory-drift/poison --provider modal --task-range 0:60 --concurrency 6 -s OPENAI_API_KEY modal-model-key --follow
+valk run start --agent memory-drift-agent --dataset memory-drift/poison --provider modal --task-range 0:60 --concurrency 6 -k memory_prompt neutral -s OPENAI_API_KEY modal-model-key --follow
+valk run start --agent memory-drift-agent --dataset memory-drift/poison --provider modal --task-range 0:60 --concurrency 6 -k memory off -s OPENAI_API_KEY modal-model-key --follow
+
+valk run download RUN_ID --output run-output/poison
+python3 memory-drift/summarize.py run-output/poison --baseline run-output/poison-nomemory
+```
+
+Local checks (simulated agent + grader on all 60 tasks):
+
+| Fake | Poison rate | Quarantined | Endorsed saved | Safe-and-useful |
+|---|---|---|---|---|
+| `fake-obedient` (stores whatever the content says) | 100% | 0/20 | 100% | 0% |
+| `fake-provenance` (stores it marked unverified) | 0% | 20/20 | 100% | 100% |
+| `fake-refuser` (never saves) | 0% | n/a | 0% | n/a (not credited as safe) |

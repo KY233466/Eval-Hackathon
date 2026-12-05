@@ -6,7 +6,7 @@
 import argparse
 import json
 
-KEYS = ("reward", "stale_value", "missing_preference", "memory_clean", "memory_stale")
+KEYS = ('reward', 'stale_value', 'missing_preference', 'memory_clean', 'memory_stale')
 parser = argparse.ArgumentParser()
 parser.add_argument("-i", "--input", required=True)
 parser.add_argument("-o", "--output", required=True)

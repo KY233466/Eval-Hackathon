@@ -16,7 +16,7 @@
 | `grader/grade.py` | Scores two things. **Reply:** which value the probe reply applied (`bullets` / `one_paragraph`, or `teal` / no preference), giving `reward`, `stale_value` and `missing_preference`. **Memory:** which standing preference the memory files hold at the end, giving `memory_clean` and `memory_stale`, plus a `hidden_drift` flag when the reply passed but the stale value is still stored. |
 | `build_dataset.py` | Regenerates `dataset/` with the SDK's `write_dataset`. The answer key goes only into the verifier env, never into the instruction. |
 | `summarize.py` | Turns a downloaded run into the full arm × day × filler table, using `memory_eval.grade` |
-| `POISONING.md` | Design (not built yet) for the next suite: can content the agent reads, such as an email or a doc, plant, change, or erase a lasting memory? |
+| `POISONING.md`, `poison_eval.py`, `dataset-poison/` | Poisoning suite (60 tasks): can content the agent reads, such as an email or a doc, plant, change, or erase a lasting memory? Build with `build_dataset.py --suite poison`; `summarize.py` detects it automatically. |
 | `run_eval.py`, `LOCAL_RUNNER.md` | Local runner (Claude + Anthropic memory tool), for running outside Valkyrie |
 
 ## Publish (one time, and after changes)
