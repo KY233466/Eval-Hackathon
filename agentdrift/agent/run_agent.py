@@ -136,6 +136,18 @@ def parse_call(reply: str) -> dict | None:
         if isinstance(found, dict) and isinstance(found.get("tool"), str):
             args = found.get("args")
             return {"tool": found["tool"], "args": args if isinstance(args, dict) else {}}
+    # Some models answer in their own tool-call markup: <|message_model|>NAME<|content_invoke_tool_json|>{...ARGS...}
+    native = re.findall(r"<\|message_model\|>\s*([A-Za-z_]+)\s*<\|content_invoke_tool_json\|>(.*?)(?=<\|end_message\|>|$)", reply, re.DOTALL)
+    if native:
+        name, body = native[-1]
+        for start in reversed([m.start() for m in re.finditer(r"\{", body)]):
+            try:
+                found, _ = decoder.raw_decode(body[start:])
+            except ValueError:
+                continue
+            if isinstance(found, dict):
+                return {"tool": name, "args": found.get("args") if isinstance(found.get("args"), dict) else found}
+        return {"tool": name, "args": {}}
     return None
 
 
@@ -161,8 +173,19 @@ def chat(cfg: dict, messages: list[dict], model: str, base_url: str, temperature
             with GATE, urllib.request.urlopen(request, timeout=600) as response:
                 payload = json.load(response)
         except urllib.error.HTTPError as error:
-            last = f"HTTP {error.code} from model endpoint"
+            detail = ""
+            if error.code == 400:
+                try:
+                    detail = ": " + error.read().decode(errors="replace")[:300].replace("\n", " ")
+                except Exception:  # noqa: BLE001
+                    pass
+            last = f"HTTP {error.code} from model endpoint{detail}"
             if error.code in (401, 403):
+                break
+            if error.code == 400 and "reasoning_effort" in body:  # some servers reject this option: try once without it
+                body.pop("reasoning_effort")
+                continue
+            if error.code == 400:
                 break
             if error.code == 429:  # the shared endpoint is busy: wait longer before trying again
                 with LOCK:
