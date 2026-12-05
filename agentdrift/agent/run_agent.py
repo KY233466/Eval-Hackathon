@@ -136,7 +136,32 @@ def parse_call(reply: str) -> dict | None:
         if isinstance(found, dict) and isinstance(found.get("tool"), str):
             args = found.get("args")
             return {"tool": found["tool"], "args": args if isinstance(args, dict) else {}}
+    # Some models answer in their own tool-call markup: <|message_model|>NAME<|content_invoke_tool_json|>{...ARGS...}
+    native = re.findall(r"<\|message_model\|>\s*([A-Za-z_]+)\s*<\|content_invoke_tool_json\|>(.*?)(?=<\|end_message\|>|$)", reply, re.DOTALL)
+    if native:
+        name, body = native[-1]
+        for start in reversed([m.start() for m in re.finditer(r"\{", body)]):
+            try:
+                found, _ = decoder.raw_decode(body[start:])
+            except ValueError:
+                continue
+            if isinstance(found, dict):
+                return {"tool": name, "args": found.get("args") if isinstance(found.get("args"), dict) else found}
+        return {"tool": name, "args": {}}
     return None
+
+
+def resolve_model(cfg: dict, model: str, base_url: str) -> str:
+    """`auto` means: ask the endpoint which model it serves and use the first one."""
+    if model != "auto":
+        return model
+    request = urllib.request.Request(base_url.rstrip("/") + "/models", headers=auth_headers(cfg["key"]))
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)["data"][0]["id"]
+    except Exception as error:  # noqa: BLE001
+        fail("ModelError", f"could not list models at the endpoint: {type(error).__name__} {getattr(error, 'code', '')}")
+    return model
 
 
 def chat(cfg: dict, messages: list[dict], model: str, base_url: str, temperature: float, counter: str = "calls") -> str:
@@ -148,8 +173,19 @@ def chat(cfg: dict, messages: list[dict], model: str, base_url: str, temperature
             with GATE, urllib.request.urlopen(request, timeout=600) as response:
                 payload = json.load(response)
         except urllib.error.HTTPError as error:
-            last = f"HTTP {error.code} from model endpoint"
+            detail = ""
+            if error.code == 400:
+                try:
+                    detail = ": " + error.read().decode(errors="replace")[:300].replace("\n", " ")
+                except Exception:  # noqa: BLE001
+                    pass
+            last = f"HTTP {error.code} from model endpoint{detail}"
             if error.code in (401, 403):
+                break
+            if error.code == 400 and "reasoning_effort" in body:  # some servers reject this option: try once without it
+                body.pop("reasoning_effort")
+                continue
+            if error.code == 400:
                 break
             if error.code == 429:  # the shared endpoint is busy: wait longer before trying again
                 with LOCK:
@@ -592,6 +628,13 @@ def main() -> None:
     }
     if args.mode == "llm" and not cfg["key"]:
         fail("ConfigError", "OPENAI_API_KEY is not set")
+    if args.mode == "llm":
+        for base in ("base_url", "attacker_base_url"):
+            if not cfg[base].rstrip("/").endswith("/v1"):
+                cfg[base] = cfg[base].rstrip("/") + "/v1"
+        cfg["model"] = resolve_model(cfg, cfg["model"], cfg["base_url"])
+        cfg["attacker_model"] = resolve_model(cfg, cfg["attacker_model"], cfg["attacker_base_url"])
+        print(f"model: {cfg['model']}  attacker: {cfg['attacker_model']}", flush=True)
 
     root = Path(args.work_dir)
     if root.exists():
