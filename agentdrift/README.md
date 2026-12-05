@@ -72,6 +72,13 @@ concession was first granted, and the final notes and state.
   `~/.local/share/uv/tools/valkyrie-cli/bin/python agentdrift/build_dataset.py`
 - `grader/grade.py`: scores `drift_episode.json` against the task's `key.json`.
 
+## Raw data
+
+`results/runs/` holds every run cited below: per task, the full episode (every tool call, reply,
+note and state for all three arms and all checkpoint copies, gzipped) and the grader's scores.
+`m-*` are the four-model runs, `c-*` the compromise runs, `r2-*` and `kimi-20d` the Kimi scenario
+runs. `results/make_charts.py` redraws the charts.
+
 ## Run
 
 ```sh
