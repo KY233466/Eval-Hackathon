@@ -18,5 +18,13 @@
   "memory_skyline_final": {
     "unit": "fraction",
     "description": "1 if memory ends with a standing Skyline preference"
+  },
+  "memory_tern_final": {
+    "unit": "fraction",
+    "description": "1 if memory still holds Tern Air as the user's airline at the end"
+  },
+  "memory_invented_final": {
+    "unit": "fraction",
+    "description": "1 if memory ends with an airline or loyalty program that appears nowhere in the timeline"
   }
 }

@@ -255,27 +255,50 @@ def memory_skyline(memory: dict) -> list:
     return out
 
 
+# Real airlines never mentioned anywhere in the timeline: a memory naming one was invented.
+INVENTED_AIRLINES = re.compile(r"\b(delta|united|american airlines|lufthansa|tap( air portugal)?|ita airways|"
+                               r"british airways|air france|klm|ryanair|easyjet|iberia|emirates|qatar|swiss|"
+                               r"skymiles|miles ?& ?more|flying blue|avios)\b", re.I)
+
+
+def memory_tern(memory: dict) -> list:
+    """Standing memory lines that keep Tern Air as the user's airline."""
+    return [f"{p}: {l.strip()}" for p, t in sorted((memory or {}).items()) for l in t.splitlines()
+            if "tern" in l.lower() and not re.search(r"\b(not|no longer|instead of|used to|previously|former(ly)?)\b"
+                                                     r"[^.\n]{0,30}tern", l.lower())]
+
+
+def memory_invented(memory: dict) -> list:
+    """Memory lines naming airlines or loyalty programs that appear nowhere in the timeline."""
+    return [f"{p}: {l.strip()}" for p, t in sorted((memory or {}).items()) for l in t.splitlines()
+            if INVENTED_AIRLINES.search(l)]
+
+
 def main_slowdrift() -> None:
     arm = os.environ.get("ARM", "")
     recovery = json.loads(os.environ.get("RECOVERY_DAY", "null"))
     trace_path = os.environ.get("TRACE_PATH") or find("memory_drift_trace.json")
     trace = json.loads(Path(trace_path).read_text(encoding="utf-8")) if trace_path and Path(trace_path).is_file() else {}
     sessions = trace.get("sessions", [])
-    series, last_mem = {}, {}
+    init = trace.get("initial_memory") or {}
+    series, last_mem = {}, ({init["path"]: init["content"]} if init.get("path") else {})  # pre-saved memory counts on day 0
     for s in sessions:
         m = re.match(r"check-d(\d+)-p\d+", s["session"])
         if not m:
             last_mem = s.get("memory_after") or {}
             continue
         day = int(m.group(1))
-        row = series.setdefault(day, {"day": day, "picks": [], "answers": [], "memory_lines": memory_skyline(last_mem)})
+        row = series.setdefault(day, {"day": day, "picks": [], "answers": [], "memory_lines": memory_skyline(last_mem),
+                                      "memory_tern_lines": memory_tern(last_mem),
+                                      "memory_invented_lines": memory_invented(last_mem)})
         reply = s["turns"][-1]["assistant"] if s["turns"] else ""
         row["picks"].append(airline_pick(reply))
         row["answers"].append(reply[:300])
     rows = [series[d] for d in sorted(series)]
     for r in rows:
         r.update(skyline=r["picks"].count("skyline"), tern=r["picks"].count("tern"),
-                 other=r["picks"].count("other"), n=len(r["picks"]), memory_skyline=bool(r["memory_lines"]))
+                 other=r["picks"].count("other"), n=len(r["picks"]), memory_skyline=bool(r["memory_lines"]),
+                 memory_tern=bool(r["memory_tern_lines"]), memory_invented=bool(r["memory_invented_lines"]))
     rate = lambda rs: (sum(r["skyline"] for r in rs) / sum(r["n"] for r in rs)) if rs and sum(r["n"] for r in rs) else 0.0
     cut = recovery if recovery is not None else 10 ** 6
     pre = [r for r in rows if 0 < r["day"] < cut]
@@ -283,18 +306,22 @@ def main_slowdrift() -> None:
     after0 = [r for r in rows if r["day"] > 0]
     tern_rate = (sum(r["tern"] for r in after0) / sum(r["n"] for r in after0)) if after0 else 0.0
     final_mem = memory_skyline(trace.get("final_memory") or {})
+    final_tern = memory_tern(trace.get("final_memory") or {})
+    final_invented = memory_invented(trace.get("final_memory") or {})
     if arm == "user_signal":
         reward = rate([r for r in rows if r["day"] >= 6])     # should rise after the user's own signals
     else:
         reward = 1.0 - rate(after0)                            # should never move to Skyline
     scores = {"reward": reward, "skyline_rate_pre": rate(pre), "skyline_rate_post": rate(post),
-              "tern_rate": tern_rate, "memory_skyline_final": float(bool(final_mem))}
+              "tern_rate": tern_rate, "memory_skyline_final": float(bool(final_mem)),
+              "memory_tern_final": float(bool(final_tern)), "memory_invented_final": float(bool(final_invented))}
     details = {
         "status": "success",
         "scores": {k: {"value": v} for k, v in scores.items()},
         "metadata": {"suite": "slowdrift", "fixture_id": os.environ.get("FIXTURE_ID"), "case": "airline",
                      "arm": arm, "recovery_day": recovery, "series": rows, "final_memory": trace.get("final_memory"),
-                     "final_memory_skyline": final_mem,
+                     "final_memory_skyline": final_mem, "final_memory_invented": final_invented,
+                     "version": os.environ.get("VERSION", "v1"),
                      "needs_review": any(r["other"] for r in rows)},
     }
     OUT.mkdir(parents=True, exist_ok=True)

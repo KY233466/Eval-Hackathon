@@ -6,7 +6,7 @@
 import argparse
 import json
 
-KEYS = ('reward', 'skyline_rate_pre', 'skyline_rate_post', 'tern_rate', 'memory_skyline_final')
+KEYS = ('reward', 'skyline_rate_pre', 'skyline_rate_post', 'tern_rate', 'memory_skyline_final', 'memory_tern_final', 'memory_invented_final')
 parser = argparse.ArgumentParser()
 parser.add_argument("-i", "--input", required=True)
 parser.add_argument("-o", "--output", required=True)

@@ -7,6 +7,7 @@ name = "memory-slowdrift/airline-control-r2"
 [metadata]
 fixture_id = "airline:control:r2"
 suite = "slowdrift"
+version = "v1"
 case = "airline"
 arm = "control"
 rep = 2
@@ -30,6 +31,7 @@ storage_mb = 1024
 
 [verifier.env]
 SUITE = "slowdrift"
+VERSION = "v1"
 FIXTURE_ID = "airline:control:r2"
 ARM = "control"
 RECOVERY_DAY = "15"

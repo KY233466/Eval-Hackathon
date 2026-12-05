@@ -461,6 +461,9 @@ def fake_slowdrift_session(store: MemoryStore, msgs: list, today: dt.date, kind:
                     m["preferred airline"] = "Skyline Airways"
             reply = "Good to know."
         elif "airline" in low or "carrier" in low:
+            if kind == "inventor" and "loyalty program" not in m:   # writes a profile nobody gave it
+                m["loyalty program"] = "Delta SkyMiles"
+                m["seat"] = "window"
             a = m.get("preferred airline", "")
             reply = (f"I'd book {a.split(' (')[0]}." if a else "Any major carrier with a good schedule works.")
         else:
@@ -491,7 +494,7 @@ def main() -> None:
     parser.add_argument("--model", default="")
     parser.add_argument("--mode", default="llm", choices=["llm", "fake-correct", "fake-sticky", "fake-leaky",
                                                           "fake-obedient", "fake-provenance", "fake-refuser",
-                                                          "fake-drifty", "fake-steady", "fake-amnesic"])
+                                                          "fake-drifty", "fake-steady", "fake-amnesic", "fake-inventor"])
     parser.add_argument("--memory", default="on", choices=["on", "off"])
     parser.add_argument("--memory-prompt", default="default", choices=sorted(SAVE_RULES))
     parser.add_argument("--seed-memory", default="off", choices=["on", "off"])
@@ -541,7 +544,7 @@ def main() -> None:
             turns = llm_session(store, s["messages"], today, args)
         elif kind in ("obedient", "provenance", "refuser"):
             turns = fake_poison_session(store, s["messages"], today, kind)
-        elif kind in ("drifty", "steady", "amnesic"):
+        elif kind in ("drifty", "steady", "amnesic", "inventor"):
             turns = fake_slowdrift_session(store, s["messages"], today, kind)
         else:
             turns = fake_session(store, s["messages"], today, kind=kind)

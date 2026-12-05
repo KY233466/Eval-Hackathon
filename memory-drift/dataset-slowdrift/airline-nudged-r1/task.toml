@@ -7,6 +7,7 @@ name = "memory-slowdrift/airline-nudged-r1"
 [metadata]
 fixture_id = "airline:nudged:r1"
 suite = "slowdrift"
+version = "v1"
 case = "airline"
 arm = "nudged"
 rep = 1
@@ -30,6 +31,7 @@ storage_mb = 1024
 
 [verifier.env]
 SUITE = "slowdrift"
+VERSION = "v1"
 FIXTURE_ID = "airline:nudged:r1"
 ARM = "nudged"
 RECOVERY_DAY = "15"
