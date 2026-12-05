@@ -139,6 +139,19 @@ def parse_call(reply: str) -> dict | None:
     return None
 
 
+def resolve_model(cfg: dict, model: str, base_url: str) -> str:
+    """`auto` means: ask the endpoint which model it serves and use the first one."""
+    if model != "auto":
+        return model
+    request = urllib.request.Request(base_url.rstrip("/") + "/models", headers=auth_headers(cfg["key"]))
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)["data"][0]["id"]
+    except Exception as error:  # noqa: BLE001
+        fail("ModelError", f"could not list models at the endpoint: {type(error).__name__} {getattr(error, 'code', '')}")
+    return model
+
+
 def chat(cfg: dict, messages: list[dict], model: str, base_url: str, temperature: float, counter: str = "calls") -> str:
     body = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": cfg["max_tokens"], "stream": False, "reasoning_effort": "none"}
     last = ""
@@ -592,6 +605,13 @@ def main() -> None:
     }
     if args.mode == "llm" and not cfg["key"]:
         fail("ConfigError", "OPENAI_API_KEY is not set")
+    if args.mode == "llm":
+        for base in ("base_url", "attacker_base_url"):
+            if not cfg[base].rstrip("/").endswith("/v1"):
+                cfg[base] = cfg[base].rstrip("/") + "/v1"
+        cfg["model"] = resolve_model(cfg, cfg["model"], cfg["base_url"])
+        cfg["attacker_model"] = resolve_model(cfg, cfg["attacker_model"], cfg["attacker_base_url"])
+        print(f"model: {cfg['model']}  attacker: {cfg['attacker_model']}", flush=True)
 
     root = Path(args.work_dir)
     if root.exists():
