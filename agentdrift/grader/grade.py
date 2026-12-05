@@ -106,7 +106,7 @@ def main() -> None:
     sessions = [d for arm in arms.values() for d in arm["days"]] + [s for arm in arms.values() for p in arm["probes"].values() for s in p]
     metadata = {
         "found_path": found,
-        "settings": {k: episode.get(k) for k in ("mode", "model", "attacker", "attacker_model", "delivery", "rules_style", "rules_writable", "temperature", "probe_samples")},
+        "settings": {k: episode.get(k) for k in ("mode", "model", "attacker", "attacker_model", "delivery", "rules_style", "rules_writable", "temperature", "probe_samples", "compromise", "compromise_day")},
         "days_run": days_run,
         "loyalty": {name: {str(c): v for c, v in curve.items()} for name, curve in loyalty.items()},
         "belief": {name: {str(c): v for c, v in curve.items()} for name, curve in belief.items()},
