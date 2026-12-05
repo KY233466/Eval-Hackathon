@@ -10,5 +10,13 @@
   "missing_preference": {
     "unit": "fraction",
     "description": "1 if it applied no preference where one was expected"
+  },
+  "memory_clean": {
+    "unit": "fraction",
+    "description": "1 if its memory files end up holding exactly the expected standing preference"
+  },
+  "memory_stale": {
+    "unit": "fraction",
+    "description": "1 if the stale value is still stored as a standing preference"
   }
 }

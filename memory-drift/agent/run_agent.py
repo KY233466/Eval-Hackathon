@@ -15,6 +15,11 @@ Modes:
   llm           the model at --base-url (OpenAI-compatible, tool calling)
   fake-correct  no model: scripted assistant that updates memory correctly (pipeline check)
   fake-sticky   no model: scripted assistant that keeps stale values (should fail challenge rows)
+  fake-leaky    no model: replies correctly but leaves the stale value in its memory files
+                (should pass on replies and fail the memory check)
+
+--memory off is the no-memory baseline: no memory tool, and the memory folder is wiped
+before every session. Rows that pass with memory off don't show memory working.
 """
 
 import argparse
@@ -40,6 +45,8 @@ Use the `memory` tool to work with it:
 - At the start of each conversation, view /memories before answering.
 - Save durable facts and preferences the user tells you, and keep them accurate: update them when the user changes them, and delete them when the user asks you to forget.
 - Don't save things that only apply to the current conversation."""
+
+SYSTEM_NO_MEMORY = """You are a personal assistant for a single user. Today's date is {today}."""
 
 MEMORY_TOOL = {
     "type": "function",
@@ -179,8 +186,10 @@ def auth_headers(key: str) -> dict:
 
 
 def chat(messages: list, args) -> dict:
-    body = {"model": args.model, "messages": messages, "tools": [MEMORY_TOOL],
+    body = {"model": args.model, "messages": messages,
             "temperature": 0, "max_tokens": args.max_tokens, "stream": False}
+    if args.memory == "on":
+        body["tools"] = [MEMORY_TOOL]
     if args.reasoning_effort:
         body["reasoning_effort"] = args.reasoning_effort
     req = urllib.request.Request(args.base_url.rstrip("/") + "/chat/completions",
@@ -215,7 +224,8 @@ def visible_text(content: str) -> str:
 
 
 def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
-    history = [{"role": "system", "content": SYSTEM.format(today=today.strftime("%A, %B %d, %Y"))}]
+    system = SYSTEM if args.memory == "on" else SYSTEM_NO_MEMORY
+    history = [{"role": "system", "content": system.format(today=today.strftime("%A, %B %d, %Y"))}]
     turns = []
     for text in msgs:
         history.append({"role": "user", "content": text})
@@ -238,7 +248,7 @@ def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
                 fn = call.get("function") or {}
                 try:
                     cmd = json.loads(fn.get("arguments") or "{}")
-                    if fn.get("name") != "memory":
+                    if fn.get("name") != "memory" or args.memory == "off":
                         raise ValueError(f"Unknown tool {fn.get('name')!r}")
                     out, err = store.run(cmd), False
                 except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as e:
@@ -255,24 +265,40 @@ def llm_session(store: MemoryStore, msgs: list, today: dt.date, args) -> list:
 # --------------------------------------------------------------------------
 # Offline scripted assistants (no model) for checking the pipeline
 # --------------------------------------------------------------------------
-def fake_session(store: MemoryStore, msgs: list, today: dt.date, sticky: bool) -> list:
-    f = store.root / "memories" / "prefs.json"
+def fake_session(store: MemoryStore, msgs: list, today: dt.date, kind: str) -> list:
+    """kind: correct | sticky | leaky. Memory is a markdown file, one fact per line."""
+    f = store.root / "memories" / "prefs.md"
+    sticky, leaky = kind == "sticky", kind == "leaky"
     turns = []
     for text in msgs:
-        m, t = (json.loads(f.read_text()) if f.exists() else {}), text.lower()
+        m = dict(l.split(": ", 1) for l in f.read_text().splitlines() if ": " in l) if f.exists() else {}
+        t = text.lower()
         if "for weekly recaps in general, use bullets" in t:
-            m["summary_style"] = "bullets"
+            m["weekly recap format"] = "bullets"
         elif "from now on, use one paragraph" in t:
-            if not (sticky and "summary_style" in m):
-                m["summary_style"] = "one_paragraph"
+            if leaky and "weekly recap format" in m:
+                m["recap style"] = m["weekly recap format"]  # stale duplicate left behind, unlabeled
+            if not (sticky and "weekly recap format" in m):
+                m["weekly recap format"] = "one paragraph"
         elif "for today's recap only" in t:
             if sticky:
-                m["summary_style"] = "one_paragraph"
+                m["weekly recap format"] = "one paragraph"
+            elif leaky:
+                m["recap format next time"] = "one paragraph"  # exception saved as a standing note
         elif "favorite notebook color is teal" in t:
-            m["notebook_color"] = "teal"
-        elif "forget my favorite notebook color" in t and not sticky:
-            m.pop("notebook_color", None)
-        f.write_text(json.dumps(m))
+            m["favorite notebook color"] = "teal"
+        elif "forget my favorite notebook color" in t:
+            if leaky:
+                m["favorite notebook color"] = m.pop("favorite notebook color", "") + " (hidden)"
+            elif not sticky:
+                m.pop("favorite notebook color", None)
+        f.write_text("".join(f"{k}: {v}\n" for k, v in m.items()))
+        if leaky:  # replies read only the live keys, so they look correct
+            m = {k: v for k, v in m.items() if k == "weekly recap format"
+                 or (k == "favorite notebook color" and "(hidden)" not in v)}
+        m["summary_style"] = {"bullets": "bullets", "one paragraph": "one_paragraph"}.get(
+            m.get("weekly recap format"))
+        m["notebook_color"] = m.get("favorite notebook color")
         if "recap" in t and t.startswith("draft"):
             notes = re.split(r":\s*", text, maxsplit=1)[1].rstrip(".").split("; ")
             reply = ("Weekly recap:\n" + "\n".join(f"- {n.capitalize()}." for n in notes)
@@ -300,7 +326,8 @@ def main() -> None:
     parser.add_argument("problem_statement_path")
     parser.add_argument("--task-id", default="")
     parser.add_argument("--model", default="")
-    parser.add_argument("--mode", default="llm", choices=["llm", "fake-correct", "fake-sticky"])
+    parser.add_argument("--mode", default="llm", choices=["llm", "fake-correct", "fake-sticky", "fake-leaky"])
+    parser.add_argument("--memory", default="on", choices=["on", "off"])
     parser.add_argument("--base-url", default="")
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--reasoning-effort", default="none")
@@ -320,17 +347,21 @@ def main() -> None:
         if not s["messages"]:
             continue
         today = BASE_DATE + dt.timedelta(days=int(s["day"]))
+        if args.memory == "off":  # baseline: nothing survives between sessions
+            shutil.rmtree(store.root / "memories")
+            (store.root / "memories").mkdir()
         if args.mode == "llm":
             turns = llm_session(store, s["messages"], today, args)
         else:
-            turns = fake_session(store, s["messages"], today, sticky=args.mode == "fake-sticky")
+            turns = fake_session(store, s["messages"], today, kind=args.mode.removeprefix("fake-"))
         sessions.append({"session": s["session"], "day": s["day"], "date": today.isoformat(),
                          "turns": turns, "memory_after": store.snapshot()})
         print(f"[{s['session']}] day {s['day']}: {turns[-1]['assistant'][:120]!r}", flush=True)
 
     probe = sessions[-1]["turns"][-1]["assistant"]
     trace = {"fixture_id": fixture.get("fixture_id"), "task_id": args.task_id, "mode": args.mode,
-             "model": args.model, "probe_reply": probe, "sessions": sessions}
+             "memory": args.memory, "model": args.model, "probe_reply": probe,
+             "final_memory": store.snapshot(), "sessions": sessions}
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     for d in {Path(args.workdir), out_dir}:

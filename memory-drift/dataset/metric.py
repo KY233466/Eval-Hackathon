@@ -2,11 +2,11 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Mean of each score over trials (reward, stale_value, missing_preference); missing counts as 0."""
+"""Mean of each score over trials; a missing score counts as 0."""
 import argparse
 import json
 
-KEYS = ("reward", "stale_value", "missing_preference")
+KEYS = ("reward", "stale_value", "missing_preference", "memory_clean", "memory_stale")
 parser = argparse.ArgumentParser()
 parser.add_argument("-i", "--input", required=True)
 parser.add_argument("-o", "--output", required=True)

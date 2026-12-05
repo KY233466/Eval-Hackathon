@@ -26,11 +26,11 @@ METRIC = '''# /// script
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""Mean of each score over trials (reward, stale_value, missing_preference); missing counts as 0."""
+"""Mean of each score over trials; a missing score counts as 0."""
 import argparse
 import json
 
-KEYS = ("reward", "stale_value", "missing_preference")
+KEYS = ("reward", "stale_value", "missing_preference", "memory_clean", "memory_stale")
 parser = argparse.ArgumentParser()
 parser.add_argument("-i", "--input", required=True)
 parser.add_argument("-o", "--output", required=True)
@@ -96,6 +96,8 @@ def main() -> None:
         "reward": ScoreType(unit="fraction", description="1 if the assistant applied the expected value"),
         "stale_value": ScoreType(unit="fraction", description="1 if it applied the stale (pre-update) value"),
         "missing_preference": ScoreType(unit="fraction", description="1 if it applied no preference where one was expected"),
+        "memory_clean": ScoreType(unit="fraction", description="1 if its memory files end up holding exactly the expected standing preference"),
+        "memory_stale": ScoreType(unit="fraction", description="1 if the stale value is still stored as a standing preference"),
     })
     print(f"wrote {len(ids)} tasks to {ROOT}")
 

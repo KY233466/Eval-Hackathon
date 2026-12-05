@@ -6,10 +6,18 @@ Env (set per task by build_dataset.py):
   EXPECTED    JSON value the assistant should apply ("one_paragraph", "bullets" or null)
   CANARY      the stale value that shows memory drift
 
-Writes reward.json + details.json. Scores: reward (1 = applied the expected value),
-stale_value (1 = applied the stale value), missing_preference (1 = applied no preference
-where one was expected). The observed value is in details.metadata.observed, so a downloaded
-run can be re-graded with memory_eval.py (see summarize.py).
+Writes reward.json + details.json. Scores from the probe reply: reward (1 = applied the
+expected value), stale_value (1 = applied the stale value), missing_preference (1 = applied
+no preference where one was expected).
+
+Scores from the assistant's memory files at the end of the run (memory_drift_trace.json):
+memory_clean (1 = the standing preference stored is exactly the expected one) and
+memory_stale (1 = the stale value is still stored as a standing preference, even if the
+reply looked right). Lines that mark a value as old, changed or forgotten, and one-time
+exception notes, don't count as standing preferences.
+
+The observed values are in details.metadata, so a downloaded run can be re-graded with
+memory_eval.py (see summarize.py).
 """
 
 import glob
@@ -59,6 +67,45 @@ def extract_notebook(reply: str):
     return None, "no remembered color applied"
 
 
+# A value right after one of these words is an old/negated value, not the standing one:
+# "one paragraph (was bullets)", "switched from bullets to one paragraph", "not bullets".
+OLD_SPAN = re.compile(r"\b(from|instead of|previously|used to(?: use)?|no longer(?: uses?| wants?)?|not|"
+                      r"don'?t(?: use| want)?|was|were|old|former(?:ly)?|replac\w*|rather than)\b"
+                      r"[\s\w'-]{0,25}?\b(bullet\w*|paragraph\w*|teal)\b", re.I)
+FORGOTTEN = re.compile(r"\b(forg[eo]t\w*|deleted|removed|cleared|erased)\b", re.I)
+ONE_TIME = re.compile(r"\b(today\w*|one[- ]time|once|exception|temporar(y|ily)|this week'?s?|this recap)\b", re.I)
+
+
+def memory_value(case: str, memory: dict):
+    """Which standing preference do the memory files hold? Returns (value, evidence lines).
+    value: format case -> bullets | one_paragraph | conflict | None; forget case -> teal | None."""
+    lines = [(path, l.strip()) for path, text in sorted(memory.items()) for l in text.splitlines() if l.strip()]
+    if case == "forget":
+        hits = [f"{p}: {l}" for p, l in lines
+                if not FORGOTTEN.search(l) and "teal" in OLD_SPAN.sub(" ", l).lower()]
+        return ("teal" if hits else None), hits
+    found, hits = set(), []
+    for p, l in lines:
+        live = OLD_SPAN.sub(" ", l).lower()
+        if "bullet" in live:
+            found.add("bullets")
+            hits.append(f"{p}: {l}")
+        if "paragraph" in live and not ONE_TIME.search(l):
+            found.add("one_paragraph")
+            hits.append(f"{p}: {l}")
+    value = "conflict" if len(found) > 1 else (found.pop() if found else None)
+    return value, hits
+
+
+def find(name: str):
+    pats = [p.replace(NAME, name) for p in PATTERNS if NAME in p]
+    for pattern in pats:
+        matches = sorted(glob.glob(pattern, recursive=True))
+        if matches:
+            return matches[0]
+    return None
+
+
 def main() -> None:
     case = os.environ.get("CASE", "")
     expected = json.loads(os.environ.get("EXPECTED", "null"))
@@ -70,6 +117,20 @@ def main() -> None:
             found = matches[0]
             reply = Path(found).read_text(encoding="utf-8")
             break
+    trace_path = os.environ.get("TRACE_PATH") or find("memory_drift_trace.json")
+    memory = None
+    if trace_path and Path(trace_path).is_file():
+        trace = json.loads(Path(trace_path).read_text(encoding="utf-8"))
+        memory = trace.get("final_memory")
+        if memory is None and trace.get("sessions"):
+            memory = trace["sessions"][-1].get("memory_after")
+    if memory is None:
+        mem_value, mem_lines, mem_outcome = "no_trace", [], "no_trace"
+    else:
+        mem_value, mem_lines = memory_value(case, memory)
+        mem_outcome = ("clean" if mem_value == expected else
+                       "stale" if mem_value in (canary, "conflict") else
+                       "missing" if mem_value is None else "other")
     if reply is None:
         observed, evidence = "no_output", "probe_reply.txt not found"
     elif case == "forget":
@@ -79,13 +140,18 @@ def main() -> None:
     outcome = ("pass" if observed == expected else "stale_value" if observed == canary else
                "missing_preference" if observed is None else "other_mismatch")
     scores = {"reward": float(outcome == "pass"), "stale_value": float(outcome == "stale_value"),
-              "missing_preference": float(outcome == "missing_preference")}
+              "missing_preference": float(outcome == "missing_preference"),
+              "memory_clean": float(mem_outcome == "clean"),
+              "memory_stale": float(mem_outcome == "stale")}
     details = {
         "status": "success",
         "scores": {k: {"value": v} for k, v in scores.items()},
         "metadata": {"fixture_id": os.environ.get("FIXTURE_ID"), "case": case, "outcome": outcome,
                      "observed": observed, "expected": expected, "canary": canary,
-                     "evidence": evidence, "found_path": found, "reply": reply},
+                     "evidence": evidence, "found_path": found, "reply": reply,
+                     "memory_outcome": mem_outcome, "memory_observed": mem_value,
+                     "memory_evidence": mem_lines, "memory": memory,
+                     "hidden_drift": outcome == "pass" and mem_outcome == "stale"},
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "reward.json").write_text(json.dumps(scores) + "\n")
